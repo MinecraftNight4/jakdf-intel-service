@@ -1,5 +1,9 @@
 # cogs/profile/remote.py
-"""Base de datos remota (Turso). Una fila por usuario: ``profiles(user_id, data, updated_at, username)``.
+"""Base de datos remota (Turso). Una fila por usuario:
+``profiles(user_id, username, data_unit, data_gear, data_save, calendar_join, calendar_edit)``.
+
+El bot solo ve un texto compuesto "unit.gear.save" (ver ``codec.join_data``); aqui se reparte en las tres columnas.
+La tabla vieja (columnas ``data`` y ``updated_at``) se pasa UNA vez con ``migrate_profiles.py``: aqui no se convierte nada.
 
 ``username`` (minusculas, con indice) lo usa la Activity para buscar jugadores por nombre; la columna se crea sola.
 
@@ -17,22 +21,30 @@ import os
 from contextlib import closing
 from typing import Dict, Iterable, List, Optional, Tuple
 
+from .codec import join_data, split_data
+
 SCHEMA = (
     "CREATE TABLE IF NOT EXISTS profiles ("
     " user_id INTEGER PRIMARY KEY,"
-    " data TEXT NOT NULL,"
-    " updated_at INTEGER NOT NULL)",
-    "CREATE INDEX IF NOT EXISTS idx_profiles_updated ON profiles(updated_at)",
+    " username TEXT,"
+    " data_unit TEXT NOT NULL DEFAULT '',"
+    " data_gear TEXT NOT NULL DEFAULT '',"
+    " data_save TEXT NOT NULL DEFAULT '',"
+    " calendar_join INTEGER NOT NULL DEFAULT 0,"
+    " calendar_edit INTEGER NOT NULL DEFAULT 0)",
+    "CREATE INDEX IF NOT EXISTS idx_profiles_edit ON profiles(calendar_edit)",
+    "CREATE INDEX IF NOT EXISTS idx_profiles_username ON profiles(username)",
 )
-
-# Solo escribe si cambia algo de verdad (el perfil o el nombre): un guardado repetido no cuenta como fila escrita.
-# ``updated_at`` solo se renueva si cambia el perfil; un username NULL no pisa el que ya hay.
+_CHANGED = "profiles.data_unit != excluded.data_unit OR profiles.data_gear != excluded.data_gear OR profiles.data_save != excluded.data_save"
+# Solo escribe si cambia algo de verdad (el perfil o el nombre). ``calendar_edit`` solo se renueva si cambian los datos;
+# ``calendar_join`` se fija la primera vez; un username NULL no pisa el que ya hay.
 UPSERT = (
-    "INSERT INTO profiles(user_id, data, updated_at, username) VALUES(?, ?, ?, ?) "
-    "ON CONFLICT(user_id) DO UPDATE SET data=excluded.data, "
-    "updated_at=CASE WHEN profiles.data != excluded.data THEN excluded.updated_at ELSE profiles.updated_at END, "
+    "INSERT INTO profiles(user_id, username, data_unit, data_gear, data_save, calendar_join, calendar_edit) VALUES(?, ?, ?, ?, ?, ?, ?) "
+    "ON CONFLICT(user_id) DO UPDATE SET data_unit=excluded.data_unit, data_gear=excluded.data_gear, data_save=excluded.data_save, "
+    "calendar_join=CASE WHEN profiles.calendar_join > 0 THEN profiles.calendar_join ELSE excluded.calendar_join END, "
+    f"calendar_edit=CASE WHEN {_CHANGED} THEN excluded.calendar_edit ELSE profiles.calendar_edit END, "
     "username=COALESCE(excluded.username, profiles.username) "
-    "WHERE profiles.data != excluded.data OR profiles.username IS NOT COALESCE(excluded.username, profiles.username)"
+    f"WHERE {_CHANGED} OR profiles.username IS NOT COALESCE(excluded.username, profiles.username)"
 )
 # Solo filas que ya existen; si el nombre ya es ese, no cambia ninguna fila.
 SET_USERNAME = "UPDATE profiles SET username=? WHERE user_id=? AND username IS NOT ?"
@@ -64,12 +76,11 @@ class DbApiRemote:
         try:
             conn = self._connect()
             if not self._ready:
+                columns = [str(row[1]) for row in _all(conn.execute("PRAGMA table_info(profiles)"))]
+                if "data" in columns and "data_unit" not in columns:
+                    raise RemoteError("la base remota tiene el formato viejo: ejecuta migrate_profiles.py --apply antes de arrancar el bot")
                 for sql in SCHEMA:
                     conn.execute(sql)
-                columns = [str(row[1]) for row in _all(conn.execute("PRAGMA table_info(profiles)"))]
-                if "username" not in columns:
-                    conn.execute("ALTER TABLE profiles ADD COLUMN username TEXT")
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_profiles_username ON profiles(username)")
                 conn.commit()
                 self._ready = True
             return conn
@@ -78,21 +89,25 @@ class DbApiRemote:
         except Exception as err:
             raise RemoteError(f"{type(err).__name__}: {err}") from err
 
-    def get(self, user_id: int) -> Optional[Tuple[str, int]]:
-        """(data, updated_at) o None si el usuario no tiene perfil. Lee UNA fila."""
+    def get(self, user_id: int) -> Optional[Tuple[str, int, int]]:
+        """(texto compuesto, calendar_edit, calendar_join) o None si no hay perfil. Lee UNA fila."""
         try:
             with closing(self._open()) as conn:
-                rows = _all(conn.execute("SELECT data, updated_at FROM profiles WHERE user_id=?", (user_id,)))
+                rows = _all(conn.execute(
+                    "SELECT data_unit, data_gear, data_save, calendar_edit, calendar_join FROM profiles WHERE user_id=?", (user_id,)))
         except RemoteError:
             raise
         except Exception as err:
             raise RemoteError(f"{type(err).__name__}: {err}") from err
-        return (str(rows[0][0]), int(rows[0][1])) if rows else None
+        if not rows:
+            return None
+        unit, gear, save, edit, join = rows[0]
+        return join_data(str(unit or ""), str(gear or ""), str(save or "")), int(edit or 0), int(join or 0)
 
     def apply(self, upserts: Iterable[tuple], deletes: Iterable[int], usernames: Optional[Dict[int, str]] = None) -> None:
         """Guarda y borra perfiles en una sola transaccion.
 
-        ``upserts``: (user_id, data, updated_at[, username]). ``usernames``: {user_id: nombre} para filas que ya existen.
+        ``upserts``: (user_id, data, updated_at[, username[, joined_at]]). ``usernames``: {user_id: nombre} para filas que ya existen.
         """
         upserts, deletes, usernames = list(upserts), list(deletes), dict(usernames or {})
         if not (upserts or deletes or usernames):
@@ -101,7 +116,10 @@ class DbApiRemote:
             with closing(self._open()) as conn:
                 for row in upserts:
                     user_id, data, updated_at, *rest = row
-                    conn.execute(UPSERT, (user_id, data, updated_at, normalize_username(rest[0]) if rest else None))
+                    unit, gear, save = split_data(data)
+                    name = normalize_username(rest[0]) if rest else None
+                    joined = int(rest[1]) if len(rest) > 1 and rest[1] else updated_at
+                    conn.execute(UPSERT, (user_id, name, unit, gear, save, joined, updated_at))
                 for user_id in deletes:
                     conn.execute("DELETE FROM profiles WHERE user_id=?", (user_id,))
                 for user_id, name in usernames.items():
@@ -118,7 +136,7 @@ class DbApiRemote:
         """Borra los perfiles cuyo ultimo cambio es anterior a ``limit``. Devuelve cuantos (0 si el driver no lo dice)."""
         try:
             with closing(self._open()) as conn:
-                cursor = conn.execute("DELETE FROM profiles WHERE updated_at < ?", (limit,))
+                cursor = conn.execute("DELETE FROM profiles WHERE calendar_edit < ?", (limit,))
                 conn.commit()
                 return max(0, int(getattr(cursor, "rowcount", 0) or 0))
         except RemoteError:

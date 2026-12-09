@@ -6,8 +6,7 @@ Requiere ``pip install typst``. Los iconos de los personajes NO se guardan en el
 Archivos locales que lee:
   ``sys_save/profile/icon/duo.png``            icono entre 1-2 y 3-4 de cada fila
   ``sys_save/profile/icon/and.png``            icono entre 2-3 de cada fila
-  ``sys_save/profile/bungee-regular.ttf``      fuente del titulo
-  ``sys_save/profile/gothic-regular.ttf``      fuente de descripcion y nombres (mayusculas y minusculas)
+  ``sys_save/profile/roboto-mono-variable.ttf``  fuente de todo el texto (titulo en negrita)
 """
 import colorsys
 import hashlib
@@ -30,8 +29,7 @@ from .render import EMPTY_NAME
 
 TEMPLATE = os.path.join(os.path.dirname(__file__), "share_template.typ")
 FONT_DIR = "sys_save/profile"
-TITLE_FONT = os.path.join(FONT_DIR, "bungee-regular.ttf")
-BODY_FONT = os.path.join(FONT_DIR, "gothic-regular.ttf")
+TITLE_FONT = BODY_FONT = os.path.join(FONT_DIR, "roboto-mono-variable.ttf")
 SEP_DIR = os.path.join(FONT_DIR, "icon")
 ICON_URL = manifest.CDN + "/asset/character/{uuid}.png"
 ICON_TTL = 3600                 # segundos que se recuerda un icono ya descargado (solo en memoria)

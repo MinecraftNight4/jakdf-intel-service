@@ -13,7 +13,7 @@
 #let total-w = pad * 2 + cell-w * 4 + sep-w * 3
 
 #set page(width: total-w, height: auto, margin: 0pt, fill: page-bg)
-#set text(font: (d.fonts.body, "DejaVu Sans"), size: 10pt, fill: white)
+#set text(font: (d.fonts.body, "DejaVu Sans Mono"), size: 10pt, fill: white)
 #set par(leading: 0.4em)
 
 // Tarjeta (esquinas curvas) con el icono y el cuadro de nombre, estos dos con esquinas rectas.
@@ -41,7 +41,7 @@
   align(center + horizon, if path != none {
     image(path, width: size)
   } else {
-    text(size: 16pt, font: (d.fonts.title, "DejaVu Sans"))[#fallback]
+    text(size: 16pt, weight: "bold", font: (d.fonts.title, "DejaVu Sans Mono"))[#fallback]
   }))
 
 // Fila de 4: 1 ∞ 2 & 3 ∞ 4
@@ -53,7 +53,7 @@
 )
 
 #block(width: total-w, fill: rgb("#43d7d7"), inset: 12pt,
-  align(center, text(font: (d.fonts.title, "DejaVu Sans"), size: 15pt, fill: rgb("#f3feff"))[#d.title]))
+  align(center, text(font: (d.fonts.title, "DejaVu Sans Mono"), weight: "bold", size: 15pt, fill: rgb("#f3feff"))[#d.title]))
 #if d.description != none {
   block(width: total-w, fill: rgb("#0a3535"), inset: 12pt,
     align(center, text(size: 12pt, fill: rgb("#9bfffd"))[#d.description.split("\n").join(linebreak())]))

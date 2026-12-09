@@ -4,7 +4,8 @@
 - Roster (lista de personajes): ``manifest_character.json`` del repo de datos, descargado a ``sys_save/profile/``.
   El ``uuid`` es lo que se guarda por usuario: se puede renombrar un personaje o cambiar su
   icono sin perder datos. Los cambios al archivo se detectan solos (sin reiniciar el bot).
-- Perfiles de usuarios: UN texto por usuario (``codec.pack``), no una fila por personaje.
+- Perfiles de usuarios: UNA fila por usuario. Localmente ``data`` = "unit.gear.save" (``codec.join_data``); en la nube
+  van en tres columnas (data_unit/data_gear/data_save). El bot solo edita ``unit`` y deja gear/save intactos.
     * Copia local (SQLite, ``sys_save/profile/profile.db``): de ahi lee el bot siempre.
     * Base remota (Turso, opcional): la comparte la Activity. Se escribe en diferido, ver ``ProfileStore``.
   Los perfiles sin cambios durante ``INACTIVE_DAYS`` se borran (``prune``).
@@ -39,8 +40,9 @@ CACHE_KEEP_DAYS = 14        # copias locales sin uso (y ya enviadas) se descarta
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS profiles (
     user_id     INTEGER PRIMARY KEY,
-    data        TEXT    NOT NULL,              -- codec.pack(); "" = sin personajes
-    updated_at  INTEGER NOT NULL DEFAULT 0,    -- ultimo cambio REAL (0 = nunca)
+    data        TEXT    NOT NULL,              -- "unit.gear.save" (codec.join_data); "" = sin datos
+    updated_at  INTEGER NOT NULL DEFAULT 0,    -- ultimo cambio REAL = calendar_edit (0 = nunca)
+    joined_at   INTEGER NOT NULL DEFAULT 0,    -- primera vez que guardo datos = calendar_join
     synced      TEXT,                          -- ``data`` tal como esta en la nube (NULL = no esta alli)
     fetched_at  INTEGER NOT NULL DEFAULT 0,    -- ultima vez que se confirmo con la nube
     dirty_since INTEGER NOT NULL DEFAULT 0,    -- 0 = al dia; si no, desde cuando espera envio
@@ -135,12 +137,12 @@ class Roster:
         return False
 
 
-_COLS = "data, updated_at, synced, fetched_at, dirty_since, touched"
+_COLS = "data, updated_at, synced, fetched_at, dirty_since, touched, joined_at"
 _UPSERT_LOCAL = (
-    "INSERT INTO profiles(user_id, data, updated_at, synced, fetched_at, dirty_since, touched) "
-    "VALUES(?, ?, ?, NULL, ?, ?, ?) "
+    "INSERT INTO profiles(user_id, data, updated_at, synced, fetched_at, dirty_since, touched, joined_at) "
+    "VALUES(?, ?, ?, NULL, ?, ?, ?, ?) "
     "ON CONFLICT(user_id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at, "
-    "touched=excluded.touched, "
+    "touched=excluded.touched, joined_at=CASE WHEN profiles.joined_at > 0 THEN profiles.joined_at ELSE excluded.joined_at END, "
     "dirty_since=CASE WHEN profiles.dirty_since=0 THEN excluded.dirty_since ELSE profiles.dirty_since END"
 )
 
@@ -149,7 +151,7 @@ class ProfileStore:
     """Perfiles de usuarios con copia local y base remota opcional (Turso).
 
     Como se ahorran lecturas y escrituras en la nube:
-      * UNA fila por usuario (``codec.pack``), no una por personaje: guardar el perfil entero = 1 fila.
+      * UNA fila por usuario (``codec.join_data``), no una por personaje: guardar el perfil entero = 1 fila.
       * El bot lee siempre de la copia local. A la nube solo va a buscar un perfil que no tiene
         (1 lectura) o cuya copia tiene mas de ``CACHE_TTL`` segundos (se refresca sin bloquear).
       * Las ediciones se guardan al instante en local y se envian en diferido (``flush``): un perfil
@@ -175,8 +177,16 @@ class ProfileStore:
             db.execute("PRAGMA journal_mode=WAL")
             with db:
                 db.executescript(_SCHEMA)
-                if "username" not in [r[1] for r in db.execute("PRAGMA table_info(profiles)")]:
+                cols = [r[1] for r in db.execute("PRAGMA table_info(profiles)")]
+                if "username" not in cols:
                     db.execute("ALTER TABLE profiles ADD COLUMN username TEXT")      # bases creadas antes de la busqueda
+                if "joined_at" not in cols:
+                    db.execute("ALTER TABLE profiles ADD COLUMN joined_at INTEGER NOT NULL DEFAULT 0")
+                for (text,) in db.execute("SELECT data FROM profiles WHERE data != ''"):
+                    try:
+                        codec.split_data(text)
+                    except ValueError as err:
+                        raise RuntimeError(f"{self.db_file}: {err}") from err
                 if self.remote:
                     # perfiles creados antes de tener nube: se envian una vez
                     db.execute("UPDATE profiles SET dirty_since=1, touched=1 "
@@ -193,13 +203,13 @@ class ProfileStore:
     def _fetch(self, user_id: int) -> None:
         """Lee el perfil de la nube (1 fila) y lo guarda en local, salvo que haya cambios sin enviar."""
         found = self.remote.get(user_id)
-        data, updated_at = found if found else ("", 0)
+        data, updated_at, joined_at = found if found else ("", 0, 0)
         with closing(self._connect()) as db, db:
             db.execute(
-                "INSERT INTO profiles(user_id, data, updated_at, synced, fetched_at) VALUES(?, ?, ?, ?, ?) "
-                "ON CONFLICT(user_id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at, "
+                "INSERT INTO profiles(user_id, data, updated_at, joined_at, synced, fetched_at) VALUES(?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(user_id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at, joined_at=excluded.joined_at, "
                 "synced=excluded.synced, fetched_at=excluded.fetched_at WHERE profiles.dirty_since=0",
-                (user_id, data, updated_at, data if found else None, int(self.clock())))
+                (user_id, data, updated_at, joined_at, data if found else None, int(self.clock())))
 
     def _backoff(self, user_id: int) -> None:
         """La nube fallo: no volver a intentarlo en cada lectura, sino en un minuto."""
@@ -296,18 +306,20 @@ class ProfileStore:
         if username and self.remote is not None and normalize_username(username):
             self._names[user_id] = normalize_username(username)       # viaja con el perfil
         row = self._row(user_id, wait=False)
-        owned = codec.unpack(row[0]) if row else {}
-        before = dict(owned)
+        unit, gear, save = codec.split_data(row[0]) if row else ("", "", "")
+        units = codec.unpack_units(unit)
+        before = dict(units)
         if dupes == LOCKED:
-            owned.pop(character_uuid, None)
+            units.pop(character_uuid, None)
         else:
-            owned[character_uuid] = max(0, min(MAX_DUPES, int(dupes)))
-        if owned == before:
+            _, potential, level = units.get(character_uuid, (0, 0, 0))   # Potential y Level los edita la Activity: se conservan
+            units[character_uuid] = (max(0, min(MAX_DUPES, int(dupes))), potential, level)
+        if units == before:
             return
         now = int(self.clock())
         queued = now if self.remote else 0
         with closing(self._connect()) as db, db:
-            db.execute(_UPSERT_LOCAL, (user_id, codec.pack(owned), now, now, queued, queued))
+            db.execute(_UPSERT_LOCAL, (user_id, codec.join_data(codec.pack_units(units), gear, save), now, now, queued, queued, now))
 
     def flush(self, force: bool = False) -> int:
         """Envia a la nube los perfiles pendientes que ya llevan su tiempo sin cambios (o todos con ``force``).
@@ -319,13 +331,14 @@ class ProfileStore:
         now = int(self.clock())
         with closing(self._connect()) as db:
             rows = db.execute(
-                "SELECT user_id, data, updated_at, synced, touched, username FROM profiles "
+                "SELECT user_id, data, updated_at, synced, touched, username, joined_at FROM profiles "
                 "WHERE dirty_since > 0 AND (? OR touched <= ? OR dirty_since <= ?)",
                 (1 if force else 0, now - QUIET_SECONDS, now - MAX_WAIT_SECONDS)).fetchall()
         upserts, deletes, same = [], [], []
-        local_names = {}
-        for user_id, data, updated_at, synced, touched, username in rows:
+        local_names, joined = {}, {}
+        for user_id, data, updated_at, synced, touched, username, joined_at in rows:
             local_names[user_id] = username
+            joined[user_id] = joined_at
             if data == (synced or ""):
                 same.append((user_id, data, touched))
             elif data == "":
@@ -336,12 +349,9 @@ class ProfileStore:
         if not rows and not names:
             return 0
         upsert_ids = {u for u, *_ in upserts}
-        send = [(u, d, t, names.get(u) or local_names.get(u)) for u, d, t, _ in upserts]
+        send = [(u, d, t, names.get(u) or local_names.get(u), joined.get(u) or t) for u, d, t, _ in upserts]
         only_names = {u: n for u, n in names.items() if u not in upsert_ids}
-        if names or any(row[3] for row in send):
-            self.remote.apply(send, [u for u, _ in deletes], only_names)
-        else:
-            self.remote.apply([(u, d, t) for u, d, t, _ in upserts], [u for u, _ in deletes])
+        self.remote.apply(send, [u for u, _ in deletes], only_names)
         with closing(self._connect()) as db, db:
             for user_id, data, _, touched in upserts:
                 db.execute("UPDATE profiles SET synced=?, fetched_at=?, dirty_since=0 "
@@ -388,16 +398,20 @@ class ProfileStore:
     def owned(self, user_id: int) -> Dict[int, int]:
         """{uuid: dupes} de un usuario, tal cual esta guardado."""
         row = self._row(user_id, wait=False)
-        return codec.unpack(row[0]) if row else {}
+        return self.owned_from(row)
 
     def get(self, user_id: int) -> Tuple[List[Tuple[dict, int]], Optional[int]]:
         """([(personaje, dupes)] de mas a menos dupes, fecha del ultimo cambio o None)."""
         self.roster.reload_if_changed()
         row = self._row(user_id, wait=False)
-        owned = codec.unpack(row[0]) if row else {}
+        owned = self.owned_from(row)
         pairs = [(self.roster.by_uuid[c], d) for c, d in owned.items() if c in self.roster.by_uuid]
         pairs.sort(key=lambda p: (-p[1], p[0]["name"].lower()))
         return pairs, (row[1] if row and row[0] and row[1] else None)
+
+    @staticmethod
+    def owned_from(row) -> Dict[int, int]:
+        return {u: v[0] for u, v in codec.unpack_units(codec.split_data(row[0])[0]).items()} if row else {}
 
     def updated_at(self, user_id: int) -> Optional[int]:
         """Fecha (timestamp) del último cambio del perfil, o None si no tiene datos."""
