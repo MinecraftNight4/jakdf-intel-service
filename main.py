@@ -80,14 +80,13 @@ class KaijuBot(commands.Bot):
             log(f"No se pudo comprobar/crear el comando de entrada de la Activity: {e}", "main", level="CRIT")
 
     async def _sync_commands(self):
-        # Sync global
+        await self._remove_entry_point()
         try:
             await self.tree.sync()
             log("Slash commands (global) sincronizados", "main")
         except Exception as e:
             log(f"Error sync global: {e}", "main", level="CRIT")
 
-        # Sync privado (feeds)
         try:
             from cogs.feeds import load_feeds
             data = load_feeds()
@@ -102,6 +101,27 @@ class KaijuBot(commands.Bot):
 
         await self._ensure_entry_point()
         log("Cogs desplegados", "main")
+
+    async def _remove_entry_point(self):
+        """Borra el Entry Point (tipo 4) para poder hacer tree.sync() sin el error 50240."""
+        if self.application_id != ACTIVITY_APP_ID:
+            return
+        try:
+            from discord.http import Route
+            route = Route("GET", "/applications/{app_id}/commands", app_id=self.application_id)
+            existing = await self.http.request(route)
+            for cmd in existing:
+                if cmd.get("type") == 4:
+                    del_route = Route(
+                        "DELETE",
+                        "/applications/{app_id}/commands/{cmd_id}",
+                        app_id=self.application_id,
+                        cmd_id=cmd["id"],
+                    )
+                    await self.http.request(del_route)
+                    log(f"Entry Point temporalmente eliminado (id={cmd['id']})", "main")
+        except Exception as e:
+            log(f"No se pudo eliminar Entry Point previo: {e}", "main", level="CRIT")
 
     # --------------------------------------------------------
     # Scheduler: todo cog con `refresh_cache()` se registra solo.
