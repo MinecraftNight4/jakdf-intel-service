@@ -5,7 +5,7 @@ from logger import log
 
 async def respond_with_view(
     interaction: discord.Interaction,
-    view: discord.ui.BaseView,
+    view: discord.ui.LayoutView,
     *,
     force_private: bool = False,
     tag: str = "BOT",
