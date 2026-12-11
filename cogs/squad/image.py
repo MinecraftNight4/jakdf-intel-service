@@ -6,14 +6,13 @@ Requiere ``pip install typst``. Los iconos de los personajes NO se guardan en el
 Archivos locales que lee:
   ``sys_save/profile/icon/duo.png``            icono entre 1-2 y 3-4 de cada fila
   ``sys_save/profile/icon/and.png``            icono entre 2-3 de cada fila
-  ``sys_save/profile/roboto-mono-variable.ttf``  fuente de todo el texto (titulo en negrita)
+Fuente de todo el texto (titulo en negrita): Roboto Mono, ver ``cogs/fonts.py``.
 """
 import colorsys
 import hashlib
 import json
 import os
 import shutil
-import struct
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -24,13 +23,12 @@ import requests
 
 from .. import manifest
 from ..element import color_for_char
+from ..fonts import FONT_FAMILY, font_dir
 from .codec import Build
 from .render import EMPTY_NAME
 
 TEMPLATE = os.path.join(os.path.dirname(__file__), "share_template.typ")
-FONT_DIR = "sys_save/profile"
-TITLE_FONT = BODY_FONT = os.path.join(FONT_DIR, "roboto-mono-variable.ttf")
-SEP_DIR = os.path.join(FONT_DIR, "icon")
+SEP_DIR = "sys_save/profile/icon"
 ICON_URL = manifest.CDN + "/asset/character/{uuid}.png"
 ICON_TTL = 3600                 # segundos que se recuerda un icono ya descargado (solo en memoria)
 TMP_ROOT = "sys_save"           # dentro de la raiz del proyecto: Typst solo lee archivos de ahi
@@ -87,32 +85,6 @@ def prefix_color(prefix: str) -> str:
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
-@lru_cache(maxsize=8)
-def font_family(path: str, default: str = "DejaVu Sans") -> str:
-    """Nombre de familia de un .ttf/.otf (Typst busca la fuente por familia, no por nombre de archivo)."""
-    try:
-        with open(path, "rb") as fh:
-            blob = fh.read(1 << 20)
-        count = struct.unpack(">H", blob[4:6])[0]
-        for i in range(count):
-            tag, _, offset, _ = struct.unpack(">4sIII", blob[12 + 16 * i:28 + 16 * i])
-            if tag != b"name":
-                continue
-            n, base = struct.unpack(">HH", blob[offset + 2:offset + 6])
-            found: Dict[int, str] = {}
-            for j in range(n):
-                plat, _, _, name_id, length, off = struct.unpack(">6H", blob[offset + 6 + 12 * j:offset + 18 + 12 * j])
-                if name_id in (1, 16) and plat in (0, 1, 3):
-                    raw = blob[offset + base + off:offset + base + off + length]
-                    text = raw.decode("utf-16-be" if plat in (0, 3) else "mac_roman", "ignore").strip()
-                    if text and (name_id not in found or plat == 3):
-                        found[name_id] = text
-            return found.get(16) or found.get(1) or default
-    except Exception:
-        pass
-    return default
-
-
 def _cell(slot: int, uuid: int, by_uuid: Dict[int, dict], icons: Dict[int, str]) -> dict:
     char = by_uuid.get(uuid) if uuid else None
     if char:
@@ -132,7 +104,7 @@ def build_data(build: Build, by_uuid: Dict[int, dict], creator: str, account: Op
     cells: List[dict] = [_cell(i + 1, u, by_uuid, icons) for i, u in enumerate(build.slots)]
     return {
         "title": title, "description": build.description or None, "cells": cells,
-        "fonts": {"title": font_family(TITLE_FONT), "body": font_family(BODY_FONT)},
+        "font": FONT_FAMILY,
         "sep": {"duo": _rooted(os.path.join(SEP_DIR, "duo.png")), "amp": _rooted(os.path.join(SEP_DIR, "and.png"))},
     }
 
@@ -142,7 +114,7 @@ def render_png(data: dict) -> bytes:
     import typst                                  # import tardio: el resto del cog no lo necesita
     return typst.compile(
         TEMPLATE, format="png", ppi=PPI, root=".",
-        font_paths=[FONT_DIR], sys_inputs={"data": json.dumps(data, ensure_ascii=False)},
+        font_paths=[font_dir()], sys_inputs={"data": json.dumps(data, ensure_ascii=False)},
     )
 
 

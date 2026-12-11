@@ -93,7 +93,7 @@ class Squad(commands.Cog, name="squad"):
 
     @property
     def store(self):
-        """Misma base de datos que /profile (nombre de usuario y roster); si ese cog no esta cargado, una propia."""
+        """Base de datos del cog Profile (roster y nombre de usuario); si ese cog no esta cargado, una propia."""
         profile = self.bot.get_cog("Profile")
         if profile is not None:
             return profile.store

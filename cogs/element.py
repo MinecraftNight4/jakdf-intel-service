@@ -1,5 +1,5 @@
 """
-Color de los prefijos de las unidades (``[Titulo]``), segun el PRIMER elemento (``element``) de la unidad en ``manifest_character.json``; si no tiene, el primer ``damage_type``.
+Color de los prefijos de las unidades (``[Titulo]``), segun el PRIMER elemento (``element``) de la unidad en ``manifest_characters.json``; si no tiene, el primer ``damage_type``.
 
 Los colores viven en ``sys_save/profile/prefix_colors.json`` (se crea con los valores de abajo si no existe y se
 recarga solo cuando lo editas)::
@@ -13,10 +13,10 @@ import json
 import os
 from typing import Dict, Iterable, Optional
 
-from .manifest import entries_of, normalize_character
+from . import manifest
 
 COLORS_FILE = "sys_save/profile/prefix_colors.json"
-ROSTER_FILE = "sys_save/profile/manifest_character.json"
+ROSTER_FILE = manifest.LOCAL_FILE["character"]
 
 DEFAULT_COLORS: Dict[str, str] = {
     "water": "#73716b",
@@ -52,7 +52,6 @@ class _Cached:
 
 
 _colors_file = _Cached(COLORS_FILE)
-_roster_file = _Cached(ROSTER_FILE)
 _roster_index = {"stamp": None, "by_name": {}, "by_pair": {}}
 
 
@@ -96,16 +95,16 @@ def color_for_char(char: Optional[dict], fallback: str) -> str:
 
 
 def _index():
-    data = _roster_file.get()
-    if _roster_index["stamp"] is not data:
+    try:
+        chars = manifest.load_characters(ROSTER_FILE)     # lectura compartida con el roster; solo se rehace si cambia
+    except Exception:
+        return _roster_index                              # sin archivo (o a medio escribir): se conserva el indice anterior
+    if _roster_index["stamp"] is not chars:
         by_name, by_pair = {}, {}
-        for entry in entries_of(data, "characters"):
-            char = normalize_character(entry)
-            if not char:
-                continue
+        for char in chars:
             by_pair.setdefault((char["prev_name"].lower(), char["full_name"].lower()), char)
             by_name.setdefault(char["name"].lower(), char)
-        _roster_index.update(stamp=data, by_name=by_name, by_pair=by_pair)
+        _roster_index.update(stamp=chars, by_name=by_name, by_pair=by_pair)
     return _roster_index
 
 

@@ -7,7 +7,7 @@
 #let page-bg = rgb("#040406")
 
 #set page(width: d.width * 1pt, height: auto, margin: 0pt, fill: page-bg)
-#set text(font: ("Roboto Mono", "DejaVu Sans Mono"), weight: "bold", size: 10pt, fill: white)
+#set text(font: d.font, weight: "bold", size: 10pt, fill: white)
 #set par(leading: 0.4em)
 
 #let chip(accent, border, body) = block(

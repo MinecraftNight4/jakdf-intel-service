@@ -1,7 +1,7 @@
 # cogs/profile/store.py
-"""Datos de /profile. Sin dependencias de discord, para poder probarlo solo.
+"""Datos de perfiles (antes /profile; hoy los usa /squad y el cog de servicio). Sin dependencias de discord.
 
-- Roster (lista de personajes): ``manifest_character.json`` del repo de datos, descargado a ``sys_save/profile/``.
+- Roster (lista de personajes): ``manifest_characters.json`` del repo de datos, descargado a ``sys_save/profile/``.
   El ``uuid`` es lo que se guarda por usuario: se puede renombrar un personaje o cambiar su
   icono sin perder datos. Los cambios al archivo se detectan solos (sin reiniciar el bot).
 - Perfiles de usuarios: UNA fila por usuario. Localmente ``data`` = "unit.gear.save" (``codec.join_data``); en la nube
@@ -11,7 +11,6 @@
   Los perfiles sin cambios durante ``INACTIVE_DAYS`` se borran (``prune``).
 """
 import asyncio
-import json
 import os
 import sqlite3
 import threading
@@ -25,7 +24,7 @@ from ..icons import UNIT_ICON
 from .codec import MAX_DUPES
 from .remote import RemoteError, TursoRemote, normalize_username
 
-ROSTER_FILE = "sys_save/profile/manifest_character.json"       # copia local de manifest/manifest_character.json
+ROSTER_FILE = manifest.LOCAL_FILE["character"]       # copia local de manifest/manifest_characters.json
 DB_FILE = "sys_save/profile/profile.db"
 
 LOCKED = -1                 # "estado" para quitar el personaje (bloqueado)
@@ -57,11 +56,11 @@ class ProfileUnavailable(Exception):
     """No hay copia local del perfil y la base remota no responde: no se puede leer ni editar sin riesgo."""
 
 
-PER_PAGE = 4        # personajes por pestana del panel /profile edit
+PER_PAGE = 4        # personajes por pestana (Roster.pages)
 
 
 class Roster:
-    """Personajes de ``manifest_character.json`` (se recargan si el archivo cambia).
+    """Personajes de ``manifest_characters.json`` (se recargan si el archivo cambia).
 
     Cada personaje: ``full_name`` (nombre base), ``prev_name`` (``[Titulo]``), ``name`` (``[Titulo] Nombre``),
     ``icon`` (emoji del bot; ver ``icons.UNIT_ICON``), ``uuid`` (``entry_uuid``), ``rarity``, ``damage_type`` y ``element``.
@@ -105,16 +104,10 @@ class Roster:
         if mtime == self._mtime:
             return
         try:
-            with open(self.path, encoding="utf-8") as fh:
-                data = json.load(fh)
+            chars = manifest.load_characters(self.path)
         except Exception:
             return                      # archivo a medio editar: se conserva la lista anterior
-        raw, seen = [], set()
-        for entry in manifest.entries_of(data, "characters"):
-            char = self._normalize(entry)
-            if char and char["uuid"] not in seen:
-                seen.add(char["uuid"])
-                raw.append(char)
+        raw = [self._with_icon(c) for c in chars]
         self._mtime = mtime
         self.raw = raw
         self.items = sorted(raw, key=lambda c: (c["full_name"].lower(), c["name"].lower()))
@@ -124,11 +117,9 @@ class Roster:
         self.squad_names = {c["uuid"]: c["full_name"] for c in self.items}
 
     @staticmethod
-    def _normalize(entry) -> Optional[dict]:
-        char = manifest.normalize_character(entry)
-        if not char:
-            return None
-        char["icon"] = UNIT_ICON.get(char["uuid"]) or "🔹"
+    def _with_icon(char: dict) -> dict:
+        """Copia del personaje normalizado (``manifest.load_characters``) con el emoji del bot (``icon``)."""
+        char = {**char, "icon": UNIT_ICON.get(char["uuid"]) or "🔹"}
         order = ["full_name", "prev_name", "name", "icon", "uuid"]
         return {**{k: char[k] for k in order}, **{k: v for k, v in char.items() if k not in order}}
 
