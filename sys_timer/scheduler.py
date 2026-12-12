@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from logger import log
+from logger import bind_context, cycle_scope, log, new_cycle_id
 
 from . import fetchers
 from .progress import ProgressDisplay
@@ -143,35 +143,52 @@ def _run_fetch(progress: ProgressDisplay, fetch: Fetch) -> bool:
     return ok
 
 
-def _phase_fetch(progress: ProgressDisplay) -> Dict[str, bool]:
+def _describe_fetch(ok: bool, secs: float, detail: Optional[Tuple[str, str]]) -> str:
+    """'OK 31s' | 'DEGRADED(1/4 cuentas) 52s' | 'FAIL(0/4 cuentas) 52s'. `detail` lo publica el fetcher."""
+    state, note = detail if detail else ("OK" if ok else "FAIL", "")
+    if not ok and state == "OK":
+        state = "FAIL"
+    return f"{state}{f'({note})' if note else ''} {secs:.0f}s"
+
+
+def _phase_fetch(progress: ProgressDisplay) -> Tuple[Dict[str, bool], Dict[str, str]]:
+    """Devuelve (ok por fetch, descripción legible por fetch para el resumen del ciclo)."""
     progress.set_phase(1)
     for fetch in FETCHES.values():
         progress.add_task(fetch.key, fetch.label, eta_seconds=fetch.eta)
 
     results: Dict[str, bool] = {}
+    report: Dict[str, str] = {}
 
     def run_chain(chain: Tuple[str, ...]):
         for key in chain:
-            results[key] = _run_fetch(progress, FETCHES[key])
+            t0 = time.time()
+            ok = _run_fetch(progress, FETCHES[key])
+            results[key] = ok
+            report[key] = _describe_fetch(ok, time.time() - t0, fetchers.DETAIL.pop(key, None))
 
     if FETCH_PARALLEL and len(FETCH_CHAINS) > 1:
         with ThreadPoolExecutor(max_workers=len(FETCH_CHAINS), thread_name_prefix="fetch") as pool:
-            for future in [pool.submit(run_chain, chain) for chain in FETCH_CHAINS]:
+            # bind_context: los hilos del pool heredan el ID de ciclo para etiquetar sus logs.
+            futures = [pool.submit(bind_context(run_chain), chain) for chain in FETCH_CHAINS]
+            for future in futures:
                 future.result()
     else:
         for chain in FETCH_CHAINS:
             run_chain(chain)
 
-    return results
+    return results, report
 
 
-def _phase_build(progress: ProgressDisplay) -> None:
+def _phase_build(progress: ProgressDisplay) -> List[str]:
+    """Devuelve las claves de los refreshers que fallaron."""
     progress.set_phase(2)
 
     refreshers = list(_refreshers.values())
     for r in refreshers:
         progress.add_task(r.key, r.label, eta_seconds=r.eta)
 
+    failed: List[str] = []
     for r in refreshers:
         progress.start_task(r.key)
         try:
@@ -179,12 +196,15 @@ def _phase_build(progress: ProgressDisplay) -> None:
             progress.success(r.key)
         except Exception as e:
             progress.failure(r.key)
+            failed.append(r.key)
             log(f"REBUILD ERROR [{r.key}]: {type(e).__name__}: {e}", "timer", level="CRIT", show=False)
+    return failed
 
 
-def _phase_post(progress: ProgressDisplay) -> None:
+def _phase_post(progress: ProgressDisplay) -> Optional[bool]:
+    """True = publicó, False = falló, None = no había callback de feeds registrado."""
     if not _feed_callback:
-        return
+        return None
 
     progress.set_phase(3)
     for key, label, eta in _feed_tasks:
@@ -192,37 +212,71 @@ def _phase_post(progress: ProgressDisplay) -> None:
 
     try:
         _feed_callback(progress)
+        return True
     except Exception as e:
         log(f"FEED CALLBACK ERROR: {type(e).__name__}: {e}", "timer", level="CRIT")
         # Que lo que no llegó a ejecutarse no se quede en "Waiting..." como si nada.
         for key, _label, _eta in _feed_tasks:
             if progress.tasks.get(key, {}).get("status") in ("waiting", "running"):
                 progress.failure(key)
+        return False
 
 
 def _run_cycle() -> None:
+    cycle_id = new_cycle_id()
+    with cycle_scope(cycle_id):          # todo log() de este ciclo lleva [c<mes><día>-<hora>]
+        _run_cycle_body(cycle_id)
+
+
+def _run_cycle_body(cycle_id: str) -> None:
     started = time.time()
+    log(f"CYCLE {cycle_id} START", "timer", show=False)
     progress = ProgressDisplay()
     progress.start()
 
     aborted = False
+    report: Dict[str, str] = {}
+    failed_build: List[str] = []
+    post_ok: Optional[bool] = None
     try:
-        results = _phase_fetch(progress)
+        results, report = _phase_fetch(progress)
 
         # Si la fase 1 falló por completo → abortar
         if any(results.get(key) for key in CRITICAL_FETCHES):
-            _phase_build(progress)
-            _phase_post(progress)
+            failed_build = _phase_build(progress)
+            post_ok = _phase_post(progress)
         else:
             aborted = True
     finally:
         progress.stop()
 
+    secs = time.time() - started
+
+    # Estado real del ciclo (antes el banner decía COMPLETE aunque un fetch hubiera fallado).
+    ordered = [report[k] for k in FETCHES if k in report]
+    fetch_txt = " ".join(f"{k}={report[k]}" for k in FETCHES if k in report) or "n/a"
+    build_txt = "FAIL:" + ",".join(failed_build) if failed_build else ("skipped" if aborted else "OK")
+    post_txt = "skipped" if (aborted or post_ok is None) else ("OK" if post_ok else "FAIL")
+    degraded = (
+        aborted
+        or bool(failed_build)
+        or post_ok is False
+        or any(not v.startswith("OK") for v in ordered)
+    )
+    state = "ABORTED" if aborted else ("DEGRADED" if degraded else "OK")
+    level = "CRIT" if aborted else ("WARN" if degraded else "INFO")
+
     # El log va DESPUÉS de stop(): stop() limpia el panel y borraría la línea.
     if aborted:
         log("========[SCHEDULER ABORTED - Phase 1 failed]========", "timer")
+    elif degraded:
+        log(f"========[SCHEDULER COMPLETE WITH ERRORS | {secs:.0f}s]========", "timer")
     else:
-        log(f"========[SCHEDULER COMPLETE | {time.time() - started:.0f}s]========", "timer")
+        log(f"========[SCHEDULER COMPLETE | {secs:.0f}s]========", "timer")
+
+    # Resumen de UNA línea (va también a issues.log): qué pasó en cada fase.
+    log(f"CYCLE {cycle_id} {state} {secs:.0f}s | fetch[{fetch_txt}] build[{build_txt}] post[{post_txt}]",
+        "timer", level=level, notable=True, show=False, exc=False)
 
 
 # ============================================================

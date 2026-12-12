@@ -9,7 +9,8 @@ from sys_timer.scheduler import (
     start_all_timers,
     register_refresher,
     set_feed_callback, run_full_cycle)
-from logger import log
+from discord import app_commands
+from logger import log, new_error_id, setup_auditing
 from cogs.squad import ACTIVITY_APP_ID
 
 load_dotenv()
@@ -182,6 +183,54 @@ bot = KaijuBot()
 
 
 # ============================================================
+# AUDITORÍA DE ERRORES
+# Sin estos handlers un comando que explotaba solo dejaba un traceback en la consola (nunca en auditory/)
+# y el usuario veía "la aplicación no respondió". Ahora cada error queda en slash.log / main.log e
+# issues.log con traceback, usuario/servidor/canal, y un ID corto (ref) que también ve el usuario.
+# ============================================================
+@bot.tree.error
+async def on_app_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
+    original = getattr(error, "original", error)
+    command = interaction.command.qualified_name if interaction.command else "?"
+    who = f"user={interaction.user.id} guild={interaction.guild_id} channel={interaction.channel_id}"
+
+    # Esperado (permisos, cooldown...): WARN de una línea, sin traceback ni mensaje genérico.
+    if isinstance(error, app_commands.CheckFailure):
+        log(f"/{command} rechazado ({type(error).__name__}) | {who}", "slash", level="WARN", exc=False)
+        return
+
+    error_id = new_error_id()
+    log(f"[E-{error_id}] /{command} falló | {who} | {type(original).__name__}: {original}",
+        "slash", level="CRIT", exc=original)
+
+    notice = f"⚠️ Unexpected error · Error inesperado — ref `{error_id}`"
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(notice, ephemeral=True)
+        else:
+            await interaction.response.send_message(notice, ephemeral=True)
+    except Exception as e:
+        log(f"[E-{error_id}] no se pudo avisar al usuario: {type(e).__name__}: {e}",
+            "slash", level="WARN", exc=False)
+
+
+@bot.event
+async def on_command_error(ctx: commands.Context, error: commands.CommandError):
+    if isinstance(error, commands.CommandNotFound):
+        return  # cualquier "!algo" de otro usuario o bot; no es un error nuestro
+
+    who = f"user={ctx.author.id} guild={ctx.guild.id if ctx.guild else None}"
+    if isinstance(error, commands.CheckFailure):
+        log(f"!{ctx.invoked_with} rechazado ({type(error).__name__}) | {who}", "main", level="WARN", exc=False)
+        return
+
+    original = getattr(error, "original", error)
+    error_id = new_error_id()
+    log(f"[E-{error_id}] !{ctx.invoked_with} falló | {who} | {type(original).__name__}: {original}",
+        "main", level="CRIT", exc=original)
+
+
+# ============================================================
 # COMANDOS DE ADMINISTRACIÓN
 # ============================================================
 @bot.command(name="redeploy")
@@ -225,5 +274,6 @@ async def run_schedule(ctx: commands.Context):
 # ARRANQUE
 # ============================================================
 if __name__ == "__main__":
+    setup_auditing()   # banner de arranque (BOOT), captura de logs de discord.py/asyncio y de excepciones sueltas
     log("Iniciando bot...", "main")
     bot.run(os.getenv("DISCORDTOKEN"))

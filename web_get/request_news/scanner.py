@@ -278,7 +278,7 @@ class KaijuReadNews:
             response.raise_for_status()
         except Exception as e:
             log(f"NEWS UUID INDEX: [Failure] {e}", "news", level="CRIT", show=False)
-            return
+            return False
 
         soup = BeautifulSoup(response.text, "html.parser")
         articles = soup.select("div.ui-list-block.js-each-content")

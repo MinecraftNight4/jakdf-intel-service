@@ -320,5 +320,5 @@ def run_rmap_scan() -> bool:
         process_roadmaps()
         return True
     except Exception as e:
-        log(f"FAILURE | {e}", "rmap", show=False)
+        log(f"FAILURE | {type(e).__name__}: {e}", "rmap", level="CRIT", show=False)
         return False
