@@ -1,0 +1,62 @@
+{
+  "schema": 2,
+  "allow_feed_commands": [],
+  "guilds": {
+    "1332085001013039194": [
+      {
+        "type": "feed_game_general",
+        "channel": 1541499851336982609,
+        "publish": false,
+        "text": "a"
+      },
+      {
+        "type": "feed_game_gacha",
+        "channel": 1541499936653451325,
+        "publish": false,
+        "text": "a"
+      },
+      {
+        "type": "feed_game_event",
+        "channel": 1541499968941064254,
+        "publish": false,
+        "text": "a"
+      },
+      {
+        "type": "feed_game_store",
+        "channel": 1571611353658171442,
+        "publish": true,
+        "text": "a"
+      },
+      {
+        "type": "feed_game_service",
+        "channel": 1541499997768654858,
+        "publish": false,
+        "text": "a"
+      },
+      {
+        "type": "xcom-kaijuno8_o",
+        "channel": 1547672187283054673,
+        "publish": false,
+        "text": "a"
+      },
+      {
+        "type": "xcom-kaijuno8_o_en",
+        "channel": 1541500106170310747,
+        "publish": false,
+        "text": "a"
+      },
+      {
+        "type": "xcom-kj8_thegame",
+        "channel": 1547672154328535173,
+        "publish": false,
+        "text": "a"
+      },
+      {
+        "type": "xcom-kj8_thegame_en",
+        "channel": 1541500057050816682,
+        "publish": false,
+        "text": "a"
+      }
+    ]
+  }
+}

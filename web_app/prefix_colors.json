@@ -1,0 +1,12 @@
+{
+	"damage_colors": {
+		"water": "#73716b",
+		"lightning": "#cdb800",
+		"wind": "#42932c",
+		"ice": "#29a4cd",
+		"fire": "#a52131",
+		"pierce": "#5d8299",
+		"blunt": "#8c5921",
+		"slash": "#73716b"
+	}
+}

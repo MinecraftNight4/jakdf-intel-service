@@ -1,0 +1,43 @@
+{
+    "feed_game_all": {
+        "name": "Game news | All the news",
+        "guild_id": 1332085001013039194,
+        "channel_id": 1541499851336982609
+    },
+    "feed_game_gacha": {
+        "name": "Game news | Only Gachas",
+        "guild_id": 1332085001013039194,
+        "channel_id": 1234567890123456790
+    },
+    "feed_game_event": {
+        "name": "Game news | Only Events",
+        "guild_id": 1332085001013039194,
+        "channel_id": 1234567890123456791
+    },
+    "feed_game_update": {
+        "name": "Game news | Only Updates",
+        "guild_id": 1332085001013039194,
+        "channel_id": 1234567890123456792
+    },
+    "xcom-kaijuno8_o_en": {
+        "name": "x.com | (EN) @kaijuno8_o_en",
+        "guild_id": 1332085001013039194,
+        "channel_id": 1234567890123456793
+    },
+    "xcom-kj8_thegame_en": {
+        "name": "x.com | (EN) @kj8_thegame_en",
+        "guild_id": 1332085001013039194,
+        "channel_id": 1234567890123456793
+    },
+    "xcom-kj8_thegame": {
+        "name": "x.com | (JP) @kj8_thegame",
+        "guild_id": 1332085001013039194,
+        "channel_id": 1234567890123456793
+    },
+    "xcom-kaijuno8_o": {
+        "name": "x.com | (JP) @kaijuno8_o",
+        "guild_id": 1332085001013039194,
+        "channel_id": 1234567890123456793
+    }
+}
+

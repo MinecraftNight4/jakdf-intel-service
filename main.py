@@ -5,13 +5,13 @@ import discord
 from dotenv import load_dotenv
 from discord.ext import commands
 
-from sys_timer.scheduler import (
+from sys_time.scheduler import (
     start_all_timers,
     register_refresher,
     set_feed_callback, run_full_cycle)
 from discord import app_commands
 from logger import log, new_error_id, setup_auditing
-from cogs.squad import ACTIVITY_APP_ID
+from cmd_app.squad import ACTIVITY_APP_ID
 
 load_dotenv()
 
@@ -21,13 +21,13 @@ load_dotenv()
 OWNER_ID = 219152885458534401
 
 EXTENSIONS = [
-    "cogs.news",
-    "cogs.sale",
-    "cogs.feeds",
-    "cogs.squad",
-    "cogs.follow",
-    "cogs.profile",
-    "cogs.calendar",
+    "cmd_app.news",
+    "cmd_app.sale",
+    "cmd_app.feeds",
+    "cmd_app.squad",
+    "cmd_app.follow",
+    "cmd_app.profile",
+    "cmd_app.calendar",
 ]
 
 
@@ -89,7 +89,7 @@ class KaijuBot(commands.Bot):
             log(f"Error sync global: {e}", "main", level="CRIT")
 
         try:
-            from cogs.feeds import load_feeds
+            from cmd_app.feeds import load_feeds
             data = load_feeds()
             for guild_id in data.get("allow_feed_commands", []):
                 try:
@@ -147,7 +147,7 @@ class KaijuBot(commands.Bot):
         # Se importa ya (no recién en el primer ciclo): si algún módulo de feeds
         # está roto, el error se ve al arrancar y no como "Waiting..." eterno.
         try:
-            from sys_timer.feed.__base import progress_tasks, run_all_feeds
+            from sys_time.feed.__base import progress_tasks, run_all_feeds
         except Exception as e:
             log(f"  ✗ Feeds NO disponibles (import falló): {type(e).__name__}: {e}", "main", level="CRIT")
             return
