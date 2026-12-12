@@ -1,4 +1,4 @@
-# cogs/calendar/soon.py
+# cmd_app/calendar/soon.py
 from discord import ui
 from .helpers import (
     format_time_view, calendar_unix_list, calendar_rmap_view

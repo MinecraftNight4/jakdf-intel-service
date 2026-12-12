@@ -26,7 +26,7 @@ EXTENSIONS = [
     "cmd_app.feeds",
     "cmd_app.squad",
     "cmd_app.follow",
-    "cmd_app.profile",
+    "web_app.service",       # servicio de datos de perfiles (sin comandos); lo usa /squad
     "cmd_app.calendar",
 ]
 

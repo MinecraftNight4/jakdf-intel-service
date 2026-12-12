@@ -3,8 +3,8 @@
 
 /web_get/__pycache__
 /web_get/news/__pycache__
-/sys_timer/__pycache__
-/sys_timer/feed/__pycache__
+/sys_time/__pycache__
+/sys_time/feed/__pycache__
 /cmd_app/__pycache__
 /cmd_app/calendar/__pycache__
 /cmd_app/calendar/item_gachas/__pycache__
@@ -16,5 +16,6 @@ auditory/*
 
 /sys_save/calendar/logos/*
 /sys_save/http/*
-/web_app/user.db
+/web_app/user.db*
+/web_app/manifest_*.json
 /sys_save/2git/*

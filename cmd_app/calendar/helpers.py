@@ -1,4 +1,4 @@
-# cogs/calendar/helpers.py
+# cmd_app/calendar/helpers.py
 import json
 import os
 import time

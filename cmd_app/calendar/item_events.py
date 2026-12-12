@@ -1,8 +1,8 @@
-# cogs/calendar/item_events.py
+# cmd_app/calendar/item_events.py
 """Panel /calendar → EVENTS.
 
 Ya no interpreta las noticias: lee sys_save/http/date.json (lo escribe
-web_get/request_news/calendar.py justo después de leer las noticias).
+web_get/news/calendar.py justo después de leer las noticias).
 """
 from collections import defaultdict
 from discord import ui

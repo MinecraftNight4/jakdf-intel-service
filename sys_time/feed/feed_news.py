@@ -211,7 +211,7 @@ def build_gacha_info_text(article: dict) -> Optional[str]:
 # DESCRIPCIÓN DE CADA FEED
 #
 # Para agregar un feed de noticias nuevo basta con sumar un NewsFeedSpec a
-# NEWS_FEEDS (y su tipo a FEED_TYPES en cogs/feeds.py).
+# NEWS_FEEDS (y su tipo a FEED_TYPES en cmd_app/feeds.py).
 # -------------------------------------------------
 def _attachment(image: Optional[Image]):
     """(files, url_del_adjunto) frescos: un discord.File no se puede reusar."""

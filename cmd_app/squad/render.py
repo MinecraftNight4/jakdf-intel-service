@@ -1,8 +1,9 @@
-# cogs/squad/render.py
+# cmd_app/squad/render.py
 """Textos de una build, compartidos por el constructor y por /squad share (sin discord)."""
 from typing import Dict, List, Optional
 
 EMPTY_ICON = "⬛"
+UNIT_ICON = "🔹"                     # los personajes ya no tienen emoji propio (antes icons.UNIT_ICON)
 EMPTY_NAME = "—"
 LINK_ICON = "<:placeholder_1:1574529130559447131>"      # une los 2 iconos de cada par
 PLUS_ICON = "<:placeholder_2:1574529140080775339>"      # une los 2 pares
@@ -21,7 +22,7 @@ def unit_name(char: Optional[dict], uuid: int = 0) -> str:
 def unit_icon(char: Optional[dict], uuid: int = 0) -> str:
     if not uuid:
         return EMPTY_ICON
-    return char["icon"] if char else "❔"
+    return UNIT_ICON if char else "❔"
 
 
 def _rows(slots: List[int]) -> List[List[int]]:

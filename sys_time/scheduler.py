@@ -1,9 +1,9 @@
 """
 Scheduler: cada 30 minutos ejecuta un ciclo de tres fases.
 
-    FASE 1  Fetching  scrapers (sys_timer/fetchers.py)
+    FASE 1  Fetching  scrapers (sys_time/fetchers.py)
     FASE 2  Building  reconstruye la caché de cada cog (refresh_cache)
-    FASE 3  Posting   publica los feeds (sys_timer/feed/)
+    FASE 3  Posting   publica los feeds (sys_time/feed/)
 
 Los cogs y los feeds se registran desde main.py; el scheduler no los importa.
 """

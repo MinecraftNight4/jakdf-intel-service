@@ -505,7 +505,7 @@ class Store(commands.Cog):
         self.menu_view = StoreMenuView(self.raw, sections)
         self.error_view = StoreErrorView()
         log(
-            f"ITEMS CACHED AT [cogs/sale.py]: SECTIONS x{len(sections)}, "
+            f"ITEMS CACHED AT [cmd_app/sale.py]: SECTIONS x{len(sections)}, "
             f"PAGES x{page_total}, JUMPS x{index_total}",
             "cache",
             show=False,

@@ -1,12 +1,12 @@
-# cogs/profile/store.py
-"""Datos de perfiles (antes /profile; hoy los usa /squad y el cog de servicio). Sin dependencias de discord.
+# web_app/store.py
+"""Datos de perfiles (antes /profile; hoy los usa /squad y ``web_app.service``). Sin dependencias de discord.
 
-- Roster (lista de personajes): ``manifest_characters.json`` del repo de datos, descargado a ``sys_save/profile/``.
+- Roster (lista de personajes): ``manifest_characters.json`` del repo de datos, descargado a ``web_app/``.
   El ``uuid`` es lo que se guarda por usuario: se puede renombrar un personaje o cambiar su
   icono sin perder datos. Los cambios al archivo se detectan solos (sin reiniciar el bot).
 - Perfiles de usuarios: UNA fila por usuario. Localmente ``data`` = "unit.gear.save" (``codec.join_data``); en la nube
   van en tres columnas (data_unit/data_gear/data_save). El bot solo edita ``unit`` y deja gear/save intactos.
-    * Copia local (SQLite, ``sys_save/profile/profile.db``): de ahi lee el bot siempre.
+    * Copia local (SQLite, ``web_app/user.db``): de ahi lee el bot siempre.
     * Base remota (Turso, opcional): la comparte la Activity. Se escribe en diferido, ver ``ProfileStore``.
   Los perfiles sin cambios durante ``INACTIVE_DAYS`` se borran (``prune``).
 """
@@ -18,14 +18,12 @@ import time
 from contextlib import closing
 from typing import Dict, List, Optional, Tuple
 
-from . import codec
-from .. import manifest
-from ..icons import UNIT_ICON
+from . import codec, manifest
 from .codec import MAX_DUPES
 from .remote import RemoteError, TursoRemote, normalize_username
 
 ROSTER_FILE = manifest.LOCAL_FILE["character"]       # copia local de manifest/manifest_characters.json
-DB_FILE = "sys_save/profile/profile.db"
+DB_FILE = "web_app/user.db"
 
 LOCKED = -1                 # "estado" para quitar el personaje (bloqueado)
 INACTIVE_DAYS = 365
@@ -63,7 +61,7 @@ class Roster:
     """Personajes de ``manifest_characters.json`` (se recargan si el archivo cambia).
 
     Cada personaje: ``full_name`` (nombre base), ``prev_name`` (``[Titulo]``), ``name`` (``[Titulo] Nombre``),
-    ``icon`` (emoji del bot; ver ``icons.UNIT_ICON``), ``uuid`` (``entry_uuid``), ``rarity``, ``damage_type`` y ``element``.
+    ``uuid`` (``entry_uuid``), ``rarity``, ``damage_type`` y ``element``.
 
     Listas derivadas (solo en memoria; el archivo es del repo de datos y NO se reescribe):
       ``pages``        uuid de los personajes de cada pestana del panel, ``PER_PAGE`` por pestana
@@ -107,7 +105,7 @@ class Roster:
             chars = manifest.load_characters(self.path)
         except Exception:
             return                      # archivo a medio editar: se conserva la lista anterior
-        raw = [self._with_icon(c) for c in chars]
+        raw = list(chars)
         self._mtime = mtime
         self.raw = raw
         self.items = sorted(raw, key=lambda c: (c["full_name"].lower(), c["name"].lower()))
@@ -115,13 +113,6 @@ class Roster:
         self.pages = [[c["uuid"] for c in self.items[i:i + PER_PAGE]] for i in range(0, len(self.items), PER_PAGE)]
         self.names = [list(dict.fromkeys(self.by_uuid[u]["full_name"] for u in page)) for page in self.pages]
         self.squad_names = {c["uuid"]: c["full_name"] for c in self.items}
-
-    @staticmethod
-    def _with_icon(char: dict) -> dict:
-        """Copia del personaje normalizado (``manifest.load_characters``) con el emoji del bot (``icon``)."""
-        char = {**char, "icon": UNIT_ICON.get(char["uuid"]) or "🔹"}
-        order = ["full_name", "prev_name", "name", "icon", "uuid"]
-        return {**{k: char[k] for k in order}, **{k: v for k, v in char.items() if k not in order}}
 
     def rewrite(self) -> bool:
         """Antes escribia el archivo con listas derivadas. Ahora el manifiesto es del repo de datos: no se toca."""
@@ -408,3 +399,18 @@ class ProfileStore:
         """Fecha (timestamp) del último cambio del perfil, o None si no tiene datos."""
         row = self._row(user_id, wait=False)
         return row[1] if row and row[0] and row[1] else None
+
+
+# ---------------- almacen unico del proceso ----------------
+_store: Optional[ProfileStore] = None
+_store_lock = threading.Lock()
+
+
+def get_store() -> ProfileStore:
+    """El ``ProfileStore`` del bot (se crea la primera vez que se pide). /squad y ``web_app.service`` comparten este:
+    asi nunca hay dos copias locales y el servicio siempre envia a la nube lo que /squad anota."""
+    global _store
+    with _store_lock:
+        if _store is None:
+            _store = ProfileStore()
+        return _store

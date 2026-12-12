@@ -20,7 +20,7 @@ service/gacha) para que los cogs solo lean un JSON ya masticado.
     }
 
 Qué guarda cada tipo en expire_date / extra_date (sale de las reglas que antes
-vivían en cogs/calendar/item_events.py; "hvN" = N-ésima fecha del artículo,
+vivían en cmd_app/calendar/item_events.py; "hvN" = N-ésima fecha del artículo,
 o la mayor si no hay tantas):
 
     1  RAID BATTLE (activa)        expire = mayor             extra = []

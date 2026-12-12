@@ -1,4 +1,4 @@
-# cogs/squad/codec.py
+# cmd_app/squad/codec.py
 """Codigo compartible de una build (``/squad share`` y ``/squad editor``).
 
 El bot no guarda nada: todo lo que hace falta para mostrar o editar la build va dentro del codigo.

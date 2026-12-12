@@ -366,7 +366,7 @@ class News(commands.Cog):
         self.sorted_articles = articles
         self.menu_view = menu_view
         self.error_view = error_view
-        log(f"ITEMS CACHED AT [cogs/news.py]: NEWS x{len(articles)}, PAGES x{len(cache)}", "cache", show=False)
+        log(f"ITEMS CACHED AT [cmd_app/news.py]: NEWS x{len(articles)}, PAGES x{len(cache)}", "cache", show=False)
 
     # ------------------------------------------------------------------
     # /news [private]

@@ -1,4 +1,4 @@
-# cogs/profile/codec.py
+# web_app/codec.py
 """Datos del perfil como textos cortos (base64url). Mismo formato que ``shared/profileCodec.js`` (Activity).
 
 Cada texto empieza por un byte de version (1); ``""`` = sin datos. Los enteros son LEB128 (7 bits por byte, bit alto = sigue).

@@ -1,5 +1,5 @@
 
-# cogs/calendar/__init__.py
+# cmd_app/calendar/__init__.py
 import os
 import time
 from typing import Dict, Optional

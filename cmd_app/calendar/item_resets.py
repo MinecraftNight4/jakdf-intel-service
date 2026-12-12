@@ -1,4 +1,4 @@
-# cogs/calendar/misc.py
+# cmd_app/calendar/misc.py
 from discord import ui
 from .helpers import (
     format_time_view, generate_as_unix_week, generate_as_unix_month

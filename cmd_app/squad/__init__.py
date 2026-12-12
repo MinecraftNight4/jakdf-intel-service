@@ -1,4 +1,4 @@
-# cogs/squad/__init__.py
+# cmd_app/squad/__init__.py
 """/squad [squadcode] [private]
 
 Sin squadcode: un panel con el boton que abre la Activity (el editor). Con squadcode: la imagen de la build."""
@@ -13,7 +13,8 @@ from discord import app_commands, ui
 from discord.ext import commands
 from logger import log
 
-from cogs.calendar.helpers import PUBLIC_COOLDOWN
+from web_app.store import get_store
+from ..calendar.helpers import PUBLIC_COOLDOWN
 from . import codec, image, render
 
 OPEN_ID = "squad_open"            # boton "Edit" de los mensajes antiguos (hoy se usa un boton de enlace)
@@ -89,18 +90,11 @@ class Squad(commands.Cog, name="squad"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self._public_cooldowns: Dict[int, float] = {}
-        self._own_store = None
 
     @property
     def store(self):
-        """Base de datos del cog Profile (roster y nombre de usuario); si ese cog no esta cargado, una propia."""
-        profile = self.bot.get_cog("Profile")
-        if profile is not None:
-            return profile.store
-        if self._own_store is None:
-            from cogs.profile.store import ProfileStore
-            self._own_store = ProfileStore()
-        return self._own_store
+        """Base de datos de perfiles (roster y nombre de usuario): la misma que mantiene ``web_app.service``."""
+        return get_store()
 
     @app_commands.command(name="squad", description="Open the Squad Builder, or show a build from its squad code.")
     @app_commands.describe(squadcode="The code of a build to show as an image (leave empty to open the editor)",

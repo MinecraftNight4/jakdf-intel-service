@@ -1,4 +1,4 @@
-# cogs/profile/remote.py
+# web_app/remote.py
 """Base de datos remota (Turso). Una fila por usuario:
 ``profiles(user_id, username, data_unit, data_gear, data_save, calendar_join, calendar_edit)``.
 

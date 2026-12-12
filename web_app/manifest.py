@@ -1,4 +1,4 @@
-# cogs/manifest.py
+# web_app/manifest.py
 """Manifiestos del repositorio de datos (``MinecraftNight4/jakdf-backup-data``).
 
     manifest/manifest_characters.json  {"meta": {...}, "characters": {"<entry_uuid>": {char_name_full, char_name_base,
@@ -9,7 +9,7 @@
     asset/character|weapon|unipart/{entry_uuid}.png
 
 El de personajes pesa ~9 MB (casi todo es ``stats``, que el bot no usa). Aqui se lee, se normaliza al formato interno
-que usa el bot (``full_name``/``prev_name``/``uuid``...) y se descarga a ``sys_save/profile/`` (el bot guarda una copia
+que usa el bot (``full_name``/``prev_name``/``uuid``...) y se descarga a ``web_app/`` (el bot guarda una copia
 local por si GitHub no responde). Armas y uniparts no los usa ningun cog: ``normalize_gear``/``load_gear`` siguen con el
 formato ANTERIOR (lista) y hay que revisarlos antes de usarlos.
 """
@@ -22,7 +22,7 @@ import requests
 
 RAW = "https://raw.githubusercontent.com/MinecraftNight4/jakdf-backup-data/refs/heads/main"
 CDN = "https://cdn.jsdelivr.net/gh/MinecraftNight4/jakdf-backup-data@HEAD"
-SAVE_DIR = "sys_save/profile"
+SAVE_DIR = "web_app"
 KINDS = ("character", "weapon", "unipart")
 MANIFEST_PATH = {k: f"manifest/manifest_{k}s.json" for k in KINDS}       # character -> manifest_characters.json
 LOCAL_FILE = {k: os.path.join(SAVE_DIR, os.path.basename(MANIFEST_PATH[k])) for k in KINDS}

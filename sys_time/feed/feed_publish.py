@@ -50,7 +50,7 @@ NEWS_FILE = "sys_save/http/news.json"
 XCOM_FILE = "sys_save/http/xcom.json"
 LAST_FILE = "sys_save/2git/last.json"
 REMOTE_NAME = "last.json"
-DATE_FILE = "sys_save/http/date.json"          # lo escribe web_get/request_news/calendar.py
+DATE_FILE = "sys_save/http/date.json"          # lo escribe web_get/news/calendar.py
 DATE_2GIT_FILE = "sys_save/2git/date.json"
 REMOTE_DATE_NAME = "date.json"
 
@@ -133,7 +133,7 @@ def schedule_for(article: dict) -> Dict[str, Optional[int]]:
 def _status_expire(article: dict) -> Optional[int]:
     """
     Cuándo caduca un MANTENIMIENTO / ACTUALIZACIÓN: ``time_back`` (vuelve el servicio) y, si no existe, ``time_post``
-    (la hora única de un "DATA UPDATE"). Los dos salen de web_get/request_news/service.py; si la noticia no los trae
+    (la hora única de un "DATA UPDATE"). Los dos salen de web_get/news/service.py; si la noticia no los trae
     (p. ej. ya terminó) no caduca por texto: antes se releían rangos de fechas cualquiera y salían datos erróneos.
     """
     for key in ("time_back", "time_post"):

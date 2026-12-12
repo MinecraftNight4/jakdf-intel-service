@@ -1,4 +1,4 @@
-# cogs/calendar/update.py
+# cmd_app/calendar/update.py
 from discord import ui
 from .helpers import now_as_unix, format_time_view, get_active_service_notice
 from .base import add_navigation_buttons

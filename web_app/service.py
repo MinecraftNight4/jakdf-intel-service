@@ -1,10 +1,12 @@
-# cogs/profile/__init__.py
-"""Servicio de datos de perfiles (SIN comandos: el comando /profile se elimino).
+# web_app/service.py
+"""Servicio de datos de perfiles (SIN comandos: el comando /profile se elimino). Se carga como extension
+(``web_app.service`` en ``main.EXTENSIONS``) y mantiene vivas las tareas de fondo de ``web_app.store``:
 
-Sigue cargado porque otros cogs dependen de el:
-  - /squad usa ``store.roster`` (personajes del manifiesto) y ``store.note_username``.
-  - ``prune_loop`` borra de la base compartida con la Activity los perfiles inactivos (``INACTIVE_DAYS``).
+  - ``manifest_loop`` baja cada hora el manifiesto de personajes (el roster que usa /squad).
   - ``flush_loop`` envia a la nube lo que quede pendiente en la copia local.
+  - ``prune_loop`` borra de la base compartida con la Activity los perfiles inactivos (``INACTIVE_DAYS``).
+
+El almacen es UNO solo por proceso (``store.get_store()``): /squad usa el mismo, no hace falta buscarlo en el bot.
 """
 import asyncio
 
@@ -12,13 +14,13 @@ from discord.ext import commands, tasks
 from logger import log
 
 from .remote import RemoteError
-from .store import ProfileStore
+from .store import get_store
 
 
-class Profile(commands.Cog, name="Profile"):
+class ProfileService(commands.Cog, name="ProfileService"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        self.store = ProfileStore()
+        self.store = get_store()
 
     async def cog_load(self):
         asyncio.create_task(asyncio.to_thread(self.store.warm))
@@ -73,5 +75,5 @@ class Profile(commands.Cog, name="Profile"):
 
 
 async def setup(bot: commands.Bot):
-    await bot.add_cog(Profile(bot))
-    log("[SERVICE]: profile (sin comandos)", "slash", show=False)
+    await bot.add_cog(ProfileService(bot))
+    log("[SERVICE]: profile (sin comandos)", "main", show=False)

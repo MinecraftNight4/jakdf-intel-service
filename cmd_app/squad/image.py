@@ -1,12 +1,13 @@
-# cogs/squad/image.py
+# cmd_app/squad/image.py
 """Imagen de /squad share con Typst: Python manda datos, ``share_template.typ`` decide como se ve.
 
 Requiere ``pip install typst``. Los iconos de los personajes NO se guardan en el bot: se descargan de
 ``ICON_URL`` (repo de respaldo en jsDelivr) a una carpeta temporal que se borra al terminar la imagen.
 Archivos locales que lee:
-  ``sys_save/profile/icon/duo.png``            icono entre 1-2 y 3-4 de cada fila
-  ``sys_save/profile/icon/and.png``            icono entre 2-3 de cada fila
-Fuente de todo el texto (titulo en negrita): Roboto Mono, ver ``cogs/fonts.py``.
+  ``web_app/icon/duo.png``                     icono entre 1-2 y 3-4 de cada fila
+  ``web_app/icon/and.png``                     icono entre 2-3 de cada fila
+  ``web_app/prefix_colors.json``               color del prefijo segun elemento/tipo de dano (lo lee tambien la Activity)
+Fuente de todo el texto (titulo en negrita): Roboto Mono, ``web_app/roboto-mono-variable.ttf``.
 """
 import colorsys
 import hashlib
@@ -21,14 +22,15 @@ from typing import Dict, Iterable, List, Optional
 
 import requests
 
-from .. import manifest
-from ..element import color_for_char
-from ..fonts import FONT_FAMILY, font_dir
+from web_app import manifest
 from .codec import Build
 from .render import EMPTY_NAME
 
 TEMPLATE = os.path.join(os.path.dirname(__file__), "share_template.typ")
-SEP_DIR = "sys_save/profile/icon"
+SEP_DIR = "web_app/icon"
+COLORS_FILE = "web_app/prefix_colors.json"
+FONT_FAMILY = "Roboto Mono"
+FONT_FILE = "web_app/roboto-mono-variable.ttf"
 ICON_URL = manifest.CDN + "/asset/character/{uuid}.png"
 ICON_TTL = 3600                 # segundos que se recuerda un icono ya descargado (solo en memoria)
 TMP_ROOT = "sys_save"           # dentro de la raiz del proyecto: Typst solo lee archivos de ahi
@@ -74,6 +76,39 @@ def fetch_icons(uuids: Iterable[int], folder: str) -> Dict[int, str]:
     return found
 
 
+_DEFAULT_COLORS = {
+    "water": "#73716b", "lightning": "#cdb800", "wind": "#42932c", "ice": "#29a4cd",
+    "fire": "#a52131", "pierce": "#5d8299", "blunt": "#8c5921", "slash": "#73716b",
+}
+_colors = {"mtime": None, "table": dict(_DEFAULT_COLORS)}
+
+
+def damage_colors() -> Dict[str, str]:
+    """Color por elemento / tipo de dano (``web_app/prefix_colors.json``, clave ``damage_colors``). Se vuelve a leer
+    solo si el archivo cambia; sin archivo, o a medio editar, se usa la ultima tabla buena (o la de por defecto)."""
+    try:
+        mtime = os.path.getmtime(COLORS_FILE)
+        if mtime != _colors["mtime"]:
+            with open(COLORS_FILE, encoding="utf-8") as fh:
+                custom = (json.load(fh) or {}).get("damage_colors") or {}
+            table = dict(_DEFAULT_COLORS)
+            table.update({str(k).strip().lower(): str(v).strip() for k, v in custom.items() if str(v).strip()})
+            _colors.update(mtime=mtime, table=table)
+    except (OSError, ValueError, AttributeError):
+        pass
+    return _colors["table"]
+
+
+def char_color(char: dict, fallback: str) -> str:
+    """Color del PRIMER ``element`` del personaje con color; si no tiene, el primer ``damage_type``; si no, ``fallback``."""
+    table = damage_colors()
+    for kind in list(char.get("element") or []) + list(char.get("damage_type") or []):
+        color = table.get(str(kind).strip().lower())
+        if color:
+            return color
+    return fallback
+
+
 @lru_cache(maxsize=256)
 def prefix_color(prefix: str) -> str:
     """Color del prefijo, siempre el mismo para el mismo texto (hash). Claro, para leerse sobre gris oscuro."""
@@ -89,7 +124,7 @@ def _cell(slot: int, uuid: int, by_uuid: Dict[int, dict], icons: Dict[int, str])
     char = by_uuid.get(uuid) if uuid else None
     if char:
         return {"slot": slot, "image": icons.get(uuid), "prefix": char["prev_name"], "name": char["full_name"],
-                "color": color_for_char(char, prefix_color(char["prev_name"]))}
+                "color": char_color(char, prefix_color(char["prev_name"]))}
     return {"slot": slot, "image": None, "prefix": "", "name": EMPTY_NAME if not uuid else f"Unknown #{uuid}",
             "color": "#ffffff"}
 
@@ -112,9 +147,11 @@ def build_data(build: Build, by_uuid: Dict[int, dict], creator: str, account: Op
 def render_png(data: dict) -> bytes:
     """Compila la plantilla. Bloquea: llamarla con ``asyncio.to_thread``."""
     import typst                                  # import tardio: el resto del cog no lo necesita
+    if not os.path.isfile(FONT_FILE):             # sin ella Typst dibujaria con otra fuente sin avisar
+        raise FileNotFoundError(f"falta la fuente {FONT_FILE}")
     return typst.compile(
         TEMPLATE, format="png", ppi=PPI, root=".",
-        font_paths=[font_dir()], sys_inputs={"data": json.dumps(data, ensure_ascii=False)},
+        font_paths=[os.path.dirname(FONT_FILE)], sys_inputs={"data": json.dumps(data, ensure_ascii=False)},
     )
 
 

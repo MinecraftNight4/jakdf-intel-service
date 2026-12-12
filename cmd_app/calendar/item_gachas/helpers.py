@@ -1,7 +1,7 @@
-# cogs/calendar/gacha_helpers.py
+# cmd_app/calendar/item_gachas/helpers.py
 """Imagen de gachas con Typst: Python manda datos, ``gacha.typ`` decide como se ve.
 
-Requiere ``pip install typst`` (Typst 0.13 o superior). Fuente: Roboto Mono, ver ``cogs/fonts.py``.
+Requiere ``pip install typst`` (Typst 0.13 o superior). Fuente: Roboto Mono, ``web_app/roboto-mono-variable.ttf``.
 """
 import colorsys
 import hashlib
@@ -16,10 +16,11 @@ import requests
 import typst
 
 from ..helpers import now_as_unix
-from ...fonts import FONT_FAMILY, font_dir
 from .code import GACHA_IMAGE_PATH, TYPE_LABELS, timesystem_countdown
 
 TEMPLATE = os.path.join(os.path.dirname(__file__), "gacha_template.typ")
+FONT_FAMILY = "Roboto Mono"
+FONT_FILE = "web_app/roboto-mono-variable.ttf"
 LOGO_DIR = os.path.join(os.path.dirname(GACHA_IMAGE_PATH), "logos")      # sys_save/calendar/logos
 COLS, CARD_W, GAP, PAD = 3, 340, 10, 12
 PPI = 144                                         # 2x: texto nitido al verse en Discord
@@ -139,11 +140,13 @@ def create_gacha_banner_image(active_banners: List[Dict[str, Any]], relative: bo
             "chars": [_char(u) for u in b.get("pull_unit") or []],
         } for b in active_banners],
     }
+    if not os.path.isfile(FONT_FILE):             # sin ella Typst dibujaria con otra fuente sin avisar
+        raise FileNotFoundError(f"falta la fuente {FONT_FILE}")
     os.makedirs(os.path.dirname(output), exist_ok=True)
     tmp = output + ".tmp.png"
     typst.compile(
         TEMPLATE, output=tmp, format="png", ppi=PPI, root=".",
-        font_paths=[font_dir()], sys_inputs={"data": json.dumps(data, ensure_ascii=False)},
+        font_paths=[os.path.dirname(FONT_FILE)], sys_inputs={"data": json.dumps(data, ensure_ascii=False)},
     )
     os.replace(tmp, output)   # atomico: nunca se lee un PNG a medio escribir
     return output
