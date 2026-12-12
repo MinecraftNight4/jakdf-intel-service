@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from discord import File, ui
 
-from web_get.request_news.calendar import clean_gacha_name
+from web_get.news.calendar import clean_gacha_name
 from ..helpers import NEWS_FILE, fetchjson, format_time_view, now_as_unix
 from ..base import add_navigation_buttons
 

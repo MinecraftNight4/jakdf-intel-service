@@ -5,9 +5,9 @@ from discord.ext import commands
 from discord import app_commands, ui
 from logger import log
 
-from sys_timer.feed import __setup as feed_setup
-from sys_timer.feed.__setup import MAX_FEEDS_PER_GUILD
-from sys_timer.feed.__setup import load as load_feeds  # main.py lo importa para leer allow_feed_commands
+from sys_time.feed import __setup as feed_setup
+from sys_time.feed.__setup import MAX_FEEDS_PER_GUILD
+from sys_time.feed.__setup import load as load_feeds  # main.py lo importa para leer allow_feed_commands
 
 FEED_TYPES = {
     "feed_game_general": "Game news | All the news",

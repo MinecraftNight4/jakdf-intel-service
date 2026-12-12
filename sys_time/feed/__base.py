@@ -10,7 +10,7 @@ Para sumar un feed de noticias basta con agregarlo a NEWS_FEEDS (feed_news.py).
 from typing import List, Tuple
 
 from logger import log
-from web_get.request_xcom import KaijuReadXCom
+from web_get.xcom import KaijuReadXCom
 
 from .feed_news import NEWS_FEEDS, process_news_feed
 from .feed_publish import publish_latest

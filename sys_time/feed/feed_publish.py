@@ -39,7 +39,7 @@ from typing import Any, Dict, List, Optional
 import requests
 from logger import log
 
-from web_get.request_news.calendar import clean_gacha_name
+from web_get.news.calendar import clean_gacha_name
 
 from .__feed import as_int, load_json, save_json
 

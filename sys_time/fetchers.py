@@ -11,10 +11,10 @@ llame igual.
 from typing import Callable, Dict, Optional, Tuple
 
 from logger import log
-from web_get.request_news import KaijuReadNews
-from web_get.request_rmap import run_rmap_scan as _rmap_job
-from web_get.request_sale import run_sale_scan as _sale_job
-from web_get.request_xcom import KaijuReadXCom
+from web_get.news import KaijuReadNews
+from web_get.rmap import run_rmap_scan as _rmap_job
+from web_get.sale import run_sale_scan as _sale_job
+from web_get.xcom import KaijuReadXCom
 
 
 # Los scrapers dejan aquí una nota para el resumen del ciclo: {clave: (estado, texto)}.

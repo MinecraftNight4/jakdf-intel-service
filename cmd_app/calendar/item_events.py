@@ -6,7 +6,7 @@ web_get/request_news/calendar.py justo después de leer las noticias).
 """
 from collections import defaultdict
 from discord import ui
-from web_get.request_news import calendar as cal
+from web_get.news import calendar as cal
 from .helpers import (
     fetchjson, now_as_unix, format_time_view, format_text_view,
     generate_as_unix_day
