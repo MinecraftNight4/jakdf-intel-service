@@ -9,6 +9,7 @@ import re
 import requests
 
 from logger import log
+from .bulletin import render_article_body
 from .calendar import write_calendar
 from .gacha import build_gacha_metadata
 from .service import build_service_metadata
@@ -157,7 +158,14 @@ class KaijuReadNews:
         elif art_type in ("maintenance", "update"):
             article.update(build_service_metadata(article))
 
+    def _store_article_html(self, news_id: str, source_html: str) -> None:
+        """HTML simple del cuerpo (tablas, imágenes, fechas) para news/bulletin.html."""
+        soup = BeautifulSoup(source_html, "html.parser")
+        body = soup.select_one("div.ui-contents-main-detail.js-detail-body")
+        self.news_storage[news_id]["article_html"] = render_article_body(body)
+
     def scan_news(self, news_id: str, html: str):
+        source_html = html
         html = html.replace("<br/>", "{;;nl;;}")
         soup = BeautifulSoup(html, "html.parser")
         try:
@@ -168,6 +176,7 @@ class KaijuReadNews:
         self.news_storage[news_id]["article_time"] = int(self.transform_unix(post_time, False))
         body_container = soup.select_one("div.ui-contents-main-detail.js-detail-body")
         if not body_container:
+            self._store_article_html(news_id, source_html)
             self._attach_category_metadata(news_id)
             return
 
@@ -247,6 +256,7 @@ class KaijuReadNews:
 
         news_hash_dedicated = hashlib.sha256(full_text.encode("utf-8")).hexdigest()
         self.news_storage[news_id]["article_hash"] = f"{news_id}_{news_hash_dedicated}"
+        self._store_article_html(news_id, source_html)
 
         # Generar metadata específica de categoría (gacha / maintenance / update)
         self._attach_category_metadata(news_id)
@@ -302,6 +312,7 @@ class KaijuReadNews:
                 "article_time": 120000,
                 "article_rgbs": self.tool_for_colors(article_node),
                 "article_logo": None,
+                "article_html": "",
                 "article_hash": "0",
                 "article_node": [],
                 "article_raws": [],

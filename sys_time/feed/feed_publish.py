@@ -5,19 +5,31 @@ Se ejecuta al final de cada ciclo de feeds (ver __base.run_all_feeds) y hace:
 
     1. Lee las noticias ya escaneadas (sys_save/http/news.json y xcom.json).
     2. Extrae las fechas de cada noticia (schedule_*).
-    3. Arma las 6 entradas de "lo último" y las guarda en sys_save/last.json:
+    3. Arma las 6 entradas de "lo último" y las guarda en sys_save/2git/last.json:
          tweet_latest       "[X - @KJ8_THEGAME_EN] <texto hasta el primer \\n\\n>"
          event_latest       "[NEW EVENT] <título>"      (solo eventos que no hayan expirado)
          event_next_leave   "[LEAVES SOON] <título>"    (el próximo evento en irse)
          banner_latest      "[NEW GACHA] <título>"      (solo gachas que no hayan expirado)
          banner_next_leave  "[LEAVES SOON] <título>"    (el próximo gacha en irse)
          article_latest     "[NEW ARTICLE] <título>"    (cualquier categoría; nunca una noticia ya usada arriba)
-       Cada una con: entry (id), text, http (fuente), icon (miniatura en base64),
-       item_posted y item_expire (unix; 0 = no caduca). Es el formato que lee /api/news de la Activity.
-    4. Sube el archivo al repo SOLO si cambió algo real (checksum sin imagen).
+       Cada una con: entry (id), text, http (fuente), icon (URL de la imagen),
+       article_logo (la misma URL), item_posted y item_expire (unix; 0 = no caduca).
+       Es el formato que lee /api/news de la Activity. Las imágenes NO se
+       convierten a base64: la Activity las pide ella.
+    4. Sube el archivo al repo SOLO si cambió el checksum. El checksum lee
+       news_list, calendar y __date (dd/mm/yyyy UTC) y ignora icon / article_logo.
+       Así una firma nueva de la CDN (cambia cada lectura, caduca ~24 h) no
+       dispara una subida cada 30 minutos. __date abre esa puerta una vez al día
+       para refrescar las URLs, o antes si cambió el texto o el calendario.
 
 5. Además respalda el calendario: sys_save/2git/date.json → date.json del mismo repo
-   ({"last_checksum_sent", "calendar": {"gacha": [...], "event": [...]}}); también solo si cambió.
+   ({"last_checksum_sent", "__date", "calendar": {"gacha": [...], "event": [...]}}).
+   Misma puerta: checksum de calendar (sin logos) + __date.
+
+6. Y el boletín completo para la Activity, en la carpeta news/ del mismo repo:
+       news/index.json       lista (id, título, tipo, fecha, logo, ancla)
+       news/bulletin.html    todas las noticias en un HTML (tablas, imágenes, fechas)
+   Checksum del texto (sin la query de las imágenes) + __date. Ver web_get/news/bulletin.py.
 
 Nada de esto debe romper los feeds: cualquier error se registra y se sigue.
 
@@ -30,7 +42,6 @@ Nada de esto debe romper los feeds: cualquier error se registra y se sigue.
 import asyncio
 import base64
 import hashlib
-import io
 import json
 import os
 import time
@@ -39,6 +50,13 @@ from typing import Any, Dict, List, Optional
 import requests
 from logger import log
 
+from web_get.news.bulletin import (
+    bulletin_document,
+    content_checksum,
+    day_stamp,
+    index_document,
+    public_articles,
+)
 from web_get.news.calendar import clean_gacha_name
 
 from .__feed import as_int, load_json, save_json
@@ -53,15 +71,15 @@ REMOTE_NAME = "last.json"
 DATE_FILE = "sys_save/http/date.json"          # lo escribe web_get/news/calendar.py
 DATE_2GIT_FILE = "sys_save/2git/date.json"
 REMOTE_DATE_NAME = "date.json"
+LOCAL_NEWS_INDEX = "sys_save/2git/news/index.json"
+LOCAL_NEWS_HTML = "sys_save/2git/news/bulletin.html"
+REMOTE_NEWS_INDEX = "news/index.json"
+REMOTE_NEWS_HTML = "news/bulletin.html"
 
 TWEET_ACCOUNT = "kj8_thegame_en"
 NEWS_LINK = "https://info.kj8-thegame.com/news/{uuid}?language=en"
 
-THUMB_W, THUMB_H = 480, 270  # miniaturas siempre 16:9
-THUMB_QUALITY = 70
-IMAGE_TIMEOUT = 15
-LOGO_BOX = (640, 360)         # article_logo: cabe en este recuadro, conserva la proporción
-LOGO_QUALITY = 60
+IMAGE_KEYS = ("icon", "article_logo")
 RMAP_FILE = "sys_save/http/rmap.json"
 GITHUB_TIMEOUT = 20
 GITHUB_API = "https://api.github.com"
@@ -250,151 +268,47 @@ def select_entries(news: Dict[str, dict], xcom: Dict[str, Any], now: int) -> Dic
 
 
 # -------------------------------------------------
-# IMÁGENES: miniatura en base64, descargada UNA sola vez por noticia
+# IMÁGENES: solo la URL (la Activity la descarga; no se convierte a base64)
 # -------------------------------------------------
-def make_thumbnail(data: bytes) -> Optional[str]:
-    """Imagen reducida para que quepa en 16:9 (THUMB_W x THUMB_H), centrada sobre fondo negro."""
-    try:
-        from PIL import Image
-
-        with Image.open(io.BytesIO(data)) as img:
-            img.seek(0)
-            img = img.convert("RGBA")
-            img.thumbnail((THUMB_W, THUMB_H))                      # solo reduce, conserva la proporción
-            canvas = Image.new("RGB", (THUMB_W, THUMB_H), (0, 0, 0))
-            canvas.paste(img, ((THUMB_W - img.width) // 2, (THUMB_H - img.height) // 2), img)   # alfa sobre negro
-            out = io.BytesIO()
-            canvas.save(out, "WEBP", quality=THUMB_QUALITY, method=4)
-    except Exception as e:
-        log(f"[PUBLISH]: Thumbnail failed: {e}", "feed", level="CRIT", show=False)
-        return None
-    return "data:image/webp;base64," + base64.b64encode(out.getvalue()).decode("ascii")
-
-
-def is_thumbnail_16_9(data_uri: Optional[str]) -> bool:
-    """¿Una miniatura guardada ya tiene el formato actual? (las de versiones anteriores se regeneran)."""
-    try:
-        from PIL import Image
-
-        raw = base64.b64decode(str(data_uri).split(",", 1)[1])
-        with Image.open(io.BytesIO(raw)) as img:
-            return img.size == (THUMB_W, THUMB_H)
-    except Exception:
-        return False
-
-
-def download_thumbnail(url: Optional[str]) -> Optional[str]:
+def http_url(url: Optional[str]) -> Optional[str]:
     if not url or not str(url).startswith(("http://", "https://")):
         return None
-    try:
-        resp = requests.get(url, headers=HEADERS, timeout=IMAGE_TIMEOUT, allow_redirects=True)
-        if resp.status_code != 200 or not resp.content:
-            return None
-        return make_thumbnail(resp.content)
-    except Exception as e:
-        log(f"[PUBLISH]: Image download failed [{url}]: {e}", "feed", level="CRIT", show=False)
-        return None
+    return str(url)
 
 
-def attach_images(entries: Dict[str, Optional[dict]], previous: Dict[str, Optional[dict]], logos: Optional[Dict[str, str]] = None) -> None:
-    """
-    Reutiliza la miniatura de la ejecución anterior cuando el id no cambió
-    (así el hash temporal de la URL original no importa). Solo descarga lo nuevo.
-    """
-    cache = {
-        str(e.get("entry") or e.get("id")): e.get("icon") or e.get("image")
-        for e in (previous or {}).values()
-        if isinstance(e, dict) and (e.get("entry") or e.get("id")) and is_thumbnail_16_9(e.get("icon") or e.get("image"))
-    }
-    logos = logos if logos is not None else {}
-    fetched: Dict[str, Optional[str]] = {}
+def strip_images(value: Any) -> Any:
+    """Quita ``icon`` y ``article_logo`` en cualquier nivel. Esos campos no entran al checksum."""
+    if isinstance(value, dict):
+        return {k: strip_images(v) for k, v in value.items() if k not in IMAGE_KEYS}
+    if isinstance(value, list):
+        return [strip_images(v) for v in value]
+    return value
+
+
+def assign_entry_urls(entries: Dict[str, Optional[dict]]) -> None:
+    """Pone la URL de origen en ``icon`` y en ``article_logo``. Sin descarga."""
     for entry in entries.values():
-        if not entry:
+        if not isinstance(entry, dict):
             continue
-        uid = str(entry["entry"])
-        src = entry.get("image_src")
-        raw: Optional[bytes] = None
-        if uid not in cache and uid not in fetched:
-            raw = download_bytes(src)                      # una sola descarga para miniatura y logo
-            fetched[uid] = make_thumbnail(raw) if raw else None
-        icon = cache.get(uid) or fetched.get(uid)
-        attach_logo(entry, uid, src, logos, raw)           # article_logo: solo la primera vez que se ve el UUID
-        entry.pop("image_src", None)
-        if icon:
-            entry["icon"] = icon
+        url = http_url(entry.pop("image_src", None))
+        if url:
+            entry["icon"] = url
+            entry["article_logo"] = url
 
 
-
-# -------------------------------------------------
-# LOGOS (article_logo): WebP comprimido en base64 (sin prefijo "data:"), guardado UNA sola vez por UUID
-# -------------------------------------------------
-def compress_logo(data: bytes) -> Optional[str]:
-    try:
-        from PIL import Image
-
-        with Image.open(io.BytesIO(data)) as img:
-            img.seek(0)
-            img = img.convert("RGBA")
-            img.thumbnail(LOGO_BOX)
-            out = io.BytesIO()
-            img.save(out, "WEBP", quality=LOGO_QUALITY, method=6)
-    except Exception as e:
-        log(f"[PUBLISH]: Logo compress failed: {e}", "feed", level="CRIT", show=False)
-        return None
-    return base64.b64encode(out.getvalue()).decode("ascii")
-
-
-def download_bytes(url: Optional[str]) -> Optional[bytes]:
-    if not url or not str(url).startswith(("http://", "https://")):
-        return None
-    try:
-        resp = requests.get(url, headers=HEADERS, timeout=IMAGE_TIMEOUT, allow_redirects=True)
-        return resp.content if resp.status_code == 200 and resp.content else None
-    except Exception as e:
-        log(f"[PUBLISH]: Image download failed [{url}]: {e}", "feed", level="CRIT", show=False)
-        return None
-
-
-def logo_cache(*sources: Any) -> Dict[str, str]:
-    """{id: article_logo} de lo ya publicado (last.json, date.json): un UUID conocido no se vuelve a descargar."""
-    cache: Dict[str, str] = {}
-
-    def visit(item: Any) -> None:
-        if isinstance(item, dict):
-            uid = item.get("entry") or item.get("article_uuid") or item.get("read_uuid")
-            if uid and item.get("article_logo"):
-                cache[str(uid)] = item["article_logo"]
-            for value in item.values():
-                if isinstance(value, (dict, list)):
-                    visit(value)
-        elif isinstance(item, list):
-            for value in item:
-                visit(value)
-
-    for source in sources:
-        visit(source)
-    return cache
-
-
-def attach_logo(item: dict, uid: str, src: Optional[str], cache: Dict[str, str], bytes_hint: Optional[bytes] = None) -> None:
-    """Pone ``article_logo`` en ``item``: del caché si el UUID ya se vio; si no, se descarga y comprime (una vez)."""
-    uid = str(uid)
-    if uid not in cache:
-        data = bytes_hint or download_bytes(src)
-        logo = compress_logo(data) if data else None
-        if not logo:
-            return
-        cache[uid] = logo
-    item["article_logo"] = cache[uid]
+def _put_logo(item: dict, src: Optional[str]) -> None:
+    url = http_url(src)
+    if url:
+        item["article_logo"] = url
 
 
 # -------------------------------------------------
 # ROADMAP ACTIVOS (last.json -> calendar.future)
 # -------------------------------------------------
-def build_future(xcom: dict, rmap: dict, now: int, cache: Dict[str, str]) -> List[dict]:
+def build_future(xcom: dict, rmap: dict, now: int) -> List[dict]:
     """
     Un elemento por roadmap que todavía no terminó:
-        {"article_uuid": id del tweet, "article_logo": base64, "display_list": [{"timestamp": unix, "text": "..."}]}
+        {"article_uuid": id del tweet, "article_logo": URL, "display_list": [{"timestamp": unix, "text": "..."}]}
     ``display_list`` es todo lo que hay en ``format`` del roadmap (solo fechas futuras, ordenadas).
     """
     posts: Dict[str, dict] = {}
@@ -413,27 +327,24 @@ def build_future(xcom: dict, rmap: dict, now: int, cache: Dict[str, str]) -> Lis
             continue                                     # terminado o sin transcribir
         display.sort(key=lambda d: d["timestamp"])
         item = {"article_uuid": str(rid), "display_list": display}
-        attach_logo(item, str(rid), entry.get("preview"), cache)
-        item = {"article_uuid": item["article_uuid"], "article_logo": item.get("article_logo", ""), "display_list": display}
+        _put_logo(item, entry.get("preview"))
         out.append((as_int(entry.get("ends_at")) or display[-1]["timestamp"], item))
     out.sort(key=lambda t: t[0])
     return [item for _, item in out]
 
+
 # -------------------------------------------------
-# CHECKSUM (sin imágenes: sus URLs/bytes no deben provocar subidas)
+# CHECKSUM
+# Lee news_list + calendar + __date. Ignora icon y article_logo: su URL firmada
+# cambia en cada lectura y, si entrara, se subiría el archivo cada 30 minutos.
+# __date (dd/mm/yyyy UTC) es la puerta: con el mismo texto solo se sube al cambiar el día.
 # -------------------------------------------------
-def checksum(news_list: Dict[str, Optional[dict]], future: Optional[List[dict]] = None) -> str:
-    stable = {}
-    for role in ROLES:
-        e = news_list.get(role)
-        if e is None:
-            stable[role] = None
-            continue
-        item = {k: v for k, v in e.items() if k not in ("icon", "article_logo")}
-        item["has_image"] = bool(e.get("icon"))
-        stable[role] = item
-    if future:
-        stable["_future"] = [{"id": f["article_uuid"], "list": f["display_list"], "has_logo": bool(f.get("article_logo"))} for f in future]
+def checksum(news_list: Dict[str, Optional[dict]], calendar: Optional[dict], stamp: str) -> str:
+    stable = {
+        "__date": stamp,
+        "news_list": strip_images(news_list),
+        "calendar": strip_images(calendar or {}),
+    }
     raw = json.dumps(stable, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
@@ -509,21 +420,20 @@ def publish_sync(now: Optional[int] = None) -> str:
 
     previous = load_json(LAST_FILE, {})
     entries = select_entries(news, xcom, now)
-    logos = logo_cache(previous.get("news_list"), (previous.get("calendar") or {}).get("future"), load_json(DATE_2GIT_FILE, {}))
-    attach_images(entries, previous.get("news_list") or {}, logos)
-    future = build_future(xcom, load_json(RMAP_FILE, {}), now, logos)
-
-    new_sum = checksum(entries, future)
+    assign_entry_urls(entries)
+    calendar = {"future": build_future(xcom, load_json(RMAP_FILE, {}), now)}
+    stamp = day_stamp(now)
+    new_sum = checksum(entries, calendar, stamp)
     sent_sum = previous.get("last_checksum_sent")
     if new_sum == sent_sum:
         return "unchanged"
 
-    payload = {"last_checksum_sent": new_sum, "news_list": entries, "calendar": {"future": future}}
+    payload = {"last_checksum_sent": new_sum, "__date": stamp, "news_list": entries, "calendar": calendar}
     ok = upload(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
 
     # Si la subida falla (o no hay token) se guarda lo nuevo pero con el checksum
     # anterior: en el próximo ciclo se vuelve a intentar.
-    local = {"last_checksum_sent": new_sum if ok else sent_sum, "news_list": entries, "calendar": {"future": future}}
+    local = {"last_checksum_sent": new_sum if ok else sent_sum, "__date": stamp, "news_list": entries, "calendar": calendar}
     if local != previous:
         save_json(LAST_FILE, local)
     return "uploaded" if ok else ("saved" if _target() is None else "failed")
@@ -532,11 +442,11 @@ def publish_sync(now: Optional[int] = None) -> str:
 # -------------------------------------------------
 # RESPALDO DEL CALENDARIO (sys_save/2git/date.json)
 # -------------------------------------------------
-def build_date_backup(news: dict, date: dict, now: int, logos: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+def build_date_backup(news: dict, date: dict, now: int) -> Dict[str, Any]:
     """{"gacha": [...gachas vigentes], "event": [...copia de date.json → calendar]}"""
     gacha: List[dict] = []
     for art in news.values():
-        if (art.get("article_type") or "").lower() != "gacha":
+        if not isinstance(art, dict) or (art.get("article_type") or "").lower() != "gacha":
             continue
         meta = art.get("metadata")
         if not isinstance(meta, dict):
@@ -558,21 +468,20 @@ def build_date_backup(news: dict, date: dict, now: int, logos: Optional[Dict[str
         })
     gacha.sort(key=lambda g: g["read_uuid"])
     events = [dict(e) for e in (date.get("calendar") if isinstance(date.get("calendar"), list) else [])]
-    src_of = {str(a.get("article_uuid")): a.get("article_logo") for a in news.values() if a.get("article_uuid")}
-    if logos is not None:                                # article_logo: solo se descarga la primera vez que se ve el UUID
-        for item, key in [(g, "read_uuid") for g in gacha] + [(e, "article_uuid") for e in events]:
-            uid = str(item.get(key) or "")
-            if uid:
-                attach_logo(item, uid, src_of.get(uid), logos)
+    src_of = {
+        str(a.get("article_uuid")): a.get("article_logo")
+        for a in news.values()
+        if isinstance(a, dict) and a.get("article_uuid")
+    }
+    for item, key in [(g, "read_uuid") for g in gacha] + [(e, "article_uuid") for e in events]:
+        _put_logo(item, src_of.get(str(item.get(key) or "")))
     return {"gacha": gacha, "event": events}
 
 
-def _without_logos(calendar: Dict[str, Any]) -> Dict[str, Any]:
-    return {k: [{a: b for a, b in i.items() if a != "article_logo"} for i in v] for k, v in calendar.items()}
-
-
-def calendar_checksum(calendar: Dict[str, Any]) -> str:
-    raw = json.dumps(calendar, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+def calendar_checksum(calendar: Dict[str, Any], stamp: str) -> str:
+    """Calendario sin logos + __date. La URL firmada no debe reabrir la puerta."""
+    stable = {"__date": stamp, "calendar": strip_images(calendar)}
+    raw = json.dumps(stable, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
@@ -585,23 +494,60 @@ def publish_date_sync(now: Optional[int] = None) -> str:
         return "unchanged"
 
     previous = load_json(DATE_2GIT_FILE, {})
-    logos = logo_cache(previous, load_json(LAST_FILE, {}))
-    calendar = build_date_backup(news, date, now, logos)
-    new_sum = calendar_checksum(_without_logos(calendar))
+    calendar = build_date_backup(news, date, now)
+    stamp = day_stamp(now)
+    new_sum = calendar_checksum(calendar, stamp)
     sent_sum = previous.get("last_checksum_sent")
     if new_sum == sent_sum:
         return "unchanged"
 
-    ok = upload(
-        json.dumps({"last_checksum_sent": new_sum, "calendar": calendar}, ensure_ascii=False, separators=(",", ":")),
-        REMOTE_DATE_NAME,
-        "Update calendar",
-    )
+    payload = {"last_checksum_sent": new_sum, "__date": stamp, "calendar": calendar}
+    ok = upload(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), REMOTE_DATE_NAME, "Update calendar")
     # Sin subida (o sin token) queda lo nuevo pero con el checksum anterior: se reintenta en el próximo ciclo.
-    local = {"last_checksum_sent": new_sum if ok else sent_sum, "calendar": calendar}
+    local = {"last_checksum_sent": new_sum if ok else sent_sum, "__date": stamp, "calendar": calendar}
     if local != previous:
         save_json(DATE_2GIT_FILE, local)
     return "uploaded" if ok else ("saved" if _target(REMOTE_DATE_NAME) is None else "failed")
+
+
+# -------------------------------------------------
+# BOLETÍN (news/index.json + news/bulletin.html)
+# -------------------------------------------------
+def _save_text(path: str, text: str) -> None:
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+    os.replace(tmp, path)
+
+
+def publish_bulletin_sync(now: Optional[int] = None) -> str:
+    """Sube el índice y el HTML de todas las noticias. Misma puerta que last.json."""
+    now = int(now if now is not None else time.time())
+    news = load_json(NEWS_FILE, {})
+    if not news:
+        return "unchanged"
+
+    articles = public_articles(news)
+    stamp = day_stamp(now)
+    new_sum = content_checksum(articles, stamp)
+    previous = load_json(LOCAL_NEWS_INDEX, {})
+    sent_sum = previous.get("last_checksum_sent") if isinstance(previous, dict) else None
+    if new_sum == sent_sum:
+        return "unchanged"
+
+    html_text = bulletin_document(articles, stamp)
+    ok_index = upload(
+        json.dumps(index_document(articles, stamp, new_sum), ensure_ascii=False, separators=(",", ":")),
+        REMOTE_NEWS_INDEX,
+        "Update news index",
+    )
+    ok_html = upload(html_text, REMOTE_NEWS_HTML, "Update news bulletin")
+    ok = ok_index and ok_html
+    local = index_document(articles, stamp, new_sum if ok else sent_sum)
+    save_json(LOCAL_NEWS_INDEX, local)
+    _save_text(LOCAL_NEWS_HTML, html_text)
+    return "uploaded" if ok else ("saved" if _target(REMOTE_NEWS_INDEX) is None else "failed")
 
 
 async def publish_latest() -> str:
@@ -613,4 +559,9 @@ async def publish_latest() -> str:
         log(f"[PUBLISH - DATE]: {date_result}", "feed", show=False)
     except Exception as e:
         log(f"[PUBLISH - DATE]: {type(e).__name__}: {e}", "feed", level="CRIT", show=False)
+    try:
+        news_result = await loop.run_in_executor(None, publish_bulletin_sync)
+        log(f"[PUBLISH - NEWS]: {news_result}", "feed", show=False)
+    except Exception as e:
+        log(f"[PUBLISH - NEWS]: {type(e).__name__}: {e}", "feed", level="CRIT", show=False)
     return result
