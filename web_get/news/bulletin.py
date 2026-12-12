@@ -6,14 +6,20 @@ Dos archivos, en la carpeta ``news/`` del repo:
     news/bulletin.html   todas las noticias en un solo HTML (tablas, imágenes, fechas)
 
 El HTML no copia el CSS de la web oficial (cambia y pesa). Reescribe el cuerpo
-a etiquetas simples: h2/h3, p, ul, img, table y <time>. Las fechas salen de
-``span.js-datetime`` y se muestran como ``dd/mm/yyyy HH:MM UTC``.
+a etiquetas simples: h2/h3, p, ul, img, table y <time datetime="...">. El texto
+inicial de cada fecha es UTC; un script del propio HTML lo pasa a la zona
+horaria del dispositivo (dd/mm/yyyy HH:MM + nombre corto de la zona).
+
+El índice es una ficha por noticia: la categoría va encima y, dentro de un
+cuadro del color del tipo, el título y la hora de publicación. Cada ficha y
+cada artículo ocupan al menos una pantalla (scroll-snap): hay que seguir
+bajando y la vista se engancha al siguiente, en vez de dejarlos pegados.
 
 Las URLs de imagen de kj8 caducan (~24 h) y traen ``?Expires&Signature`` nuevo
 en cada lectura. El checksum ignora esa query y también ``logo``, así que un
 ciclo de 30 minutos no vuelve a subir el boletín. ``__date`` (dd/mm/yyyy UTC)
-sí entra en el checksum: la puerta se abre una vez al día para refrescar las
-firmas, o antes si cambió el texto.
+y ``template`` sí entran: la puerta se abre una vez al día para refrescar las
+firmas, o antes si cambió el texto o esta plantilla.
 """
 import hashlib
 import html
@@ -24,6 +30,8 @@ from typing import Any, Dict, List, Optional
 
 NEWS_LINK = "https://info.kj8-thegame.com/news/{uuid}?language=en"
 SITE = "https://info.kj8-thegame.com"
+# Sube el HTML otra vez cuando cambia la plantilla, aunque el texto de las noticias no.
+BULLETIN_TEMPLATE = 2
 
 _BLOCKS = ("h1", "h2", "h3", "h4", "p", "table", "ul", "ol", "li", "img", "picture")
 _SKIP_UNDER = ("table", "ul", "ol", "picture")
@@ -344,9 +352,10 @@ def public_articles(news: Dict[str, Any]) -> List[dict]:
 
 
 def content_checksum(articles: List[dict], stamp: str) -> str:
-    """Texto + ``__date``. No entran ``logo`` ni la query de las imágenes."""
+    """Texto + ``__date`` + plantilla. No entran ``logo`` ni la query de las imágenes."""
     stable = {
         "__date": stamp,
+        "template": BULLETIN_TEMPLATE,
         "articles": [
             {
                 "id": item["id"],
@@ -387,25 +396,48 @@ def index_document(articles: List[dict], stamp: str, checksum: str) -> dict:
 
 
 def bulletin_document(articles: List[dict], stamp: str) -> str:
-    """Un solo HTML. Cada noticia es ``<article id="n-{id}">``; el índice apunta a esa ancla."""
+    """Un solo HTML. El índice es ``#index``; cada noticia es ``<article id="n-{id}">``."""
     nav = []
     blocks = []
-    for item in articles:
-        nav.append(
-            f'<li><a href="#{_esc(item["anchor"])}">'
-            f'<span class="type">{_esc(item["type"] or "news")}</span> '
-            f'{_esc(item["title"] or item["id"])}</a></li>'
-        )
+    total = len(articles)
+    for index, item in enumerate(articles):
+        accent = item["color"]
         posted = _time_from_unix(item["posted"]) if item["posted"] > 0 else ""
+        cat = _esc(item["type"] or "news")
+        title = _esc(item["title"] or item["id"])
+        nav.append(
+            "<li>"
+            f'<p class="cat">{cat}</p>'
+            f'<a class="card" href="#{_esc(item["anchor"])}" '
+            f'style="border-color:#{accent};background:#{accent}33">'
+            f'<span class="title">{title}</span>'
+            f"{posted if posted else ''}"
+            "</a></li>"
+        )
+        if index == 0:
+            prev_href, prev_label = "#index", "Article index"
+        else:
+            prev_href, prev_label = f'#{articles[index - 1]["anchor"]}', "Previous article"
+        if index + 1 < total:
+            next_href, next_label = f'#{articles[index + 1]["anchor"]}', "Next article"
+        else:
+            next_href, next_label = "#index", "Back to index"
         blocks.append(
-            f'<article id="{_esc(item["anchor"])}" data-type="{_esc(item["type"])}" '
-            f'style="border-color:#{item["color"]}">\n'
-            f'<p class="meta"><span class="type">{_esc(item["type"] or "news")}</span>'
-            f'{(" · " + posted) if posted else ""}</p>\n'
-            f'<h1>{_esc(item["title"] or item["id"])}</h1>\n'
-            f'<p class="source"><a href="{_esc(item["source"])}">Official page</a></p>\n'
+            f'<article class="sheet" id="{_esc(item["anchor"])}" data-type="{cat}" '
+            f'style="--accent:#{accent}">\n'
+            f'<p class="cat">{cat}</p>\n'
+            f"<h1>{title}</h1>\n"
+            '<div class="actions">'
+            f'<a class="btn official" href="{_esc(item["source"])}" target="_blank" rel="noopener">'
+            "Open official website</a>"
+            '<a class="btn" href="#index">Open article index</a>'
+            "</div>\n"
             f'<div class="body">\n{item["body"]}\n</div>\n'
-            f'</article>'
+            '<p class="pager">'
+            f'<a class="btn" href="{_esc(prev_href)}">{prev_label}</a>'
+            f'<a class="btn" href="{_esc(next_href)}">{next_label}</a>'
+            "</p>\n"
+            "</article>"
         )
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -415,17 +447,48 @@ def bulletin_document(articles: List[dict], stamp: str) -> str:
 <title>KAIJU NO. 8 — News</title>
 <style>
 :root {{ color-scheme: dark; }}
+html {{ scroll-snap-type: y proximity; scroll-behavior: smooth; }}
 body {{ margin: 0; background: #101014; color: #eee; font: 16px/1.5 "Segoe UI", sans-serif; }}
-main {{ max-width: 880px; margin: 0 auto; padding: 16px 16px 48px; }}
-nav ol {{ list-style: none; padding: 0; margin: 0; }}
-nav li {{ margin: 6px 0; }}
+.sheet {{
+  box-sizing: border-box;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 20px 16px 28vh;
+  min-height: 100dvh;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}}
+.kicker {{ margin: 0; color: #8d8d96; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; }}
+nav ol {{ list-style: none; padding: 0; margin: 18px 0 0; }}
+nav li {{ margin: 0 0 18px; }}
+.cat {{ margin: 0 0 6px; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #c8c8d0; }}
+a.card {{
+  display: block;
+  text-decoration: none;
+  color: inherit;
+  border: 2px solid #fff;
+  border-radius: 12px;
+  padding: 14px 14px 12px;
+}}
+a.card .title {{ display: block; font-weight: 700; font-size: 1.05rem; }}
+a.card time {{ display: block; margin-top: 8px; font-size: 13px; }}
 a {{ color: #9ecbff; }}
-article {{ border-top: 3px solid #fff; margin: 32px 0; padding-top: 12px; }}
-h1 {{ font-size: 1.35rem; margin: 0.2em 0; }}
+article.sheet {{ border-top: 4px solid var(--accent, #fff); }}
+h1 {{ font-size: 1.4rem; margin: 0.15em 0 0.35em; }}
 h2 {{ font-size: 1.12rem; margin: 1.1em 0 0.4em; }}
 h3 {{ font-size: 1rem; margin: 1em 0 0.3em; }}
-.type {{ font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #bbb; }}
-.meta, .source {{ margin: 0.2em 0; }}
+.actions, .pager {{ display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }}
+.btn {{
+  display: inline-block;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid #3d3d46;
+  background: #1b1b22;
+  color: #f2f2f2;
+  text-decoration: none;
+  font-size: 14px;
+}}
+.btn.official {{ border-color: var(--accent, #9ecbff); }}
 img {{ max-width: 100%; height: auto; display: block; margin: 12px auto; }}
 table {{ border-collapse: collapse; width: 100%; margin: 12px 0; }}
 td, th {{ border: 1px solid #3a3a3a; padding: 8px; vertical-align: top; }}
@@ -434,13 +497,38 @@ time {{ color: #ffd27a; white-space: nowrap; }}
 </style>
 </head>
 <body>
-<main>
-<p class="meta">KAIJU NO. 8 news · {_esc(stamp)} UTC · <a href="{SITE}/news?language=en">info.kj8-thegame.com</a></p>
+<section class="sheet" id="index">
+<p class="kicker">KAIJU NO. 8 · updated {_esc(stamp)}</p>
+<h1>News</h1>
 <nav aria-label="News"><ol>
 {chr(10).join(nav)}
 </ol></nav>
+</section>
 {chr(10).join(blocks)}
-</main>
+<script>
+(function () {{
+  function two(n) {{ return (n < 10 ? "0" : "") + n; }}
+  function zoneName(date) {{
+    try {{
+      var parts = new Intl.DateTimeFormat(undefined, {{ timeZoneName: "short" }}).formatToParts(date);
+      for (var i = 0; i < parts.length; i++) {{
+        if (parts[i].type === "timeZoneName") return parts[i].value;
+      }}
+    }} catch (e) {{}}
+    return "";
+  }}
+  var nodes = document.querySelectorAll("time[datetime]");
+  for (var i = 0; i < nodes.length; i++) {{
+    var node = nodes[i];
+    var date = new Date(node.getAttribute("datetime"));
+    if (isNaN(date.getTime())) continue;
+    var zone = zoneName(date);
+    node.textContent = two(date.getDate()) + "/" + two(date.getMonth() + 1) + "/" + date.getFullYear()
+      + " " + two(date.getHours()) + ":" + two(date.getMinutes())
+      + (zone ? " " + zone : "");
+  }}
+}})();
+</script>
 </body>
 </html>
 """
