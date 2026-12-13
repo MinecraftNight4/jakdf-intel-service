@@ -7,24 +7,35 @@ import hashlib
 import re
 
 
+DEFAULT_UA = "https://github.com/MinecraftNight4/intel-jakdf-service"
+SETUP_PREFIX = "setup_"
+DEFAULT_SETUP = {
+    "setup_tracker": [{"user": "", "uuid": ""}],
+    "setup_user-agent": DEFAULT_UA,
+}
+
+
+def only_accounts(xcom: dict) -> dict:
+    """Solo las cuentas (dict) del xcom.json: descarta las claves de configuracion ``setup_*``."""
+    return {k: v for k, v in (xcom or {}).items() if not str(k).startswith(SETUP_PREFIX) and isinstance(v, dict)}
+
+
 class KaijuReadXCom:
     def __init__(self, storage_file: str = "sys_save/http/xcom.json"):
         self.storage_file = storage_file
         self.xcom_storage: dict = {}
 
-        self.accounts: list[str] = [
-            "Kj8_TheGame_en",
-            "kaijuno8_o_en",
-            "Kj8_TheGame",
-            "kaijuno8_o"
-        ]
-
-        self.headers = {
-            "User-Agent": "Mozilla/5.0 (JAKDF DISCORD BOT - SCANNING X UPDATES - @mnight4)"
-        }
+        # Claves "setup_*" del json: configuracion, NO son cuentas.
+        #   setup_tracker    : [{"user": "<@ sin la arroba>", "uuid": "<id numerico de la cuenta>"}, ...]
+        #   setup_user-agent : User-Agent de las peticiones
+        self.tracker: list[dict] = []
+        self.accounts: list[str] = []          # @ configurados (lo usa sys_time/feed/__base.py)
+        self.headers = {"User-Agent": DEFAULT_UA}
+        self.reload_setup()
 
         # FxEmbed /2/profile/<h>/statuses esta intermitente (404/500) desde 2026-12-10.
-        self.max_attempts = 4          # intentos por cuenta
+        # 2 intentos por cuenta: 1) por @usuario  2) por id:<uuid> (otro camino upstream)
+        self.max_attempts = 2
         self.retry_backoff = 3         # segundos * n de intento
         self.request_timeout = 30
         self.results: dict[str, str] = {}   # cuenta -> "OK" | "STALE" (resumen del scan)
@@ -43,25 +54,46 @@ class KaijuReadXCom:
             return {}
         return data if isinstance(data, dict) else {}
 
+    def reload_setup(self) -> None:
+        """Lee setup_tracker / setup_user-agent del json (y los crea con los valores por defecto si faltan)."""
+        data = self.load_existing()
+        changed = not os.path.exists(self.storage_file)
+        for key, default in DEFAULT_SETUP.items():
+            if key not in data:
+                data[key] = json.loads(json.dumps(default))
+                changed = True
+        if changed:
+            self._write(data)
+
+        tracker = []
+        raw = data.get("setup_tracker")
+        for item in raw if isinstance(raw, list) else []:
+            if not isinstance(item, dict):
+                continue
+            user = str(item.get("user") or "").strip().lstrip("@")
+            uuid = str(item.get("uuid") or "").strip()
+            if user:
+                tracker.append({"user": user, "uuid": uuid})
+        self.tracker = tracker
+        self.accounts = [t["user"] for t in tracker]
+        ua = data.get("setup_user-agent")
+        self.headers = {"User-Agent": ua.strip() if isinstance(ua, str) and ua.strip() else DEFAULT_UA}
+
+    def _write(self, data: dict) -> None:
+        os.makedirs(os.path.dirname(self.storage_file) or ".", exist_ok=True)
+        with open(self.storage_file, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=4)
+
     # --------------------------------------------------
     # Guardar
     # --------------------------------------------------
     def storage_data_xcom(self) -> None:
         try:
-            os.makedirs(os.path.dirname(self.storage_file), exist_ok=True)
-            with open(self.storage_file, "w", encoding="utf-8") as f:
-                json.dump(self.xcom_storage, f, ensure_ascii=False, indent=4)
+            # Las claves setup_* viajan intactas en self.xcom_storage (se cargaron con el resto).
+            self._write(self.xcom_storage)
 
-            # Solo cuentan las entradas con forma de cuenta (dict). Una clave rara (lista, etc.)
-            # ya no rompe el conteo: antes lanzaba "'list' object has no attribute 'get'".
-            total = 0
-            for key, acc in self.xcom_storage.items():
-                if not isinstance(acc, dict):
-                    log(f"DATABASE: la clave {key!r} no es una cuenta ({type(acc).__name__}); se ignora en el conteo",
-                        "xcom", level="WARN", show=False)
-                    continue
-                status = acc.get("status")
-                total += len(status) if isinstance(status, (dict, list)) else 0
+            # "'list' object has no attribute 'get'": setup_tracker es una lista -> solo se cuentan cuentas.
+            total = sum(len(acc.get("status") or {}) for acc in only_accounts(self.xcom_storage).values())
             log(f"DATABASE: [x{total} status] SUCCESS!", "xcom", show=False)
         except Exception as e:
             log(f"DATABASE: FAILURE! | {e}", "xcom", level="CRIT", show=False)
@@ -167,15 +199,17 @@ class KaijuReadXCom:
                     log(f"[roadmap] Nuevo item: {uuid}", "xcom", show=False)
 
     # --------------------------------------------------
-    # Una peticion (siempre el link limpio, sin with_replies)
+    # Una peticion: intento 1 por @usuario, intento 2 por id:<uuid>
     # --------------------------------------------------
-    def _request_once(self, account: str, attempt: int):
+    def _request_once(self, account: str, uuid: str, attempt: int):
         """
         Devuelve (results | None, motivo).
         results=None => fallo (el motivo queda auditado con el body de la API).
         """
-        url = f"https://api.fxtwitter.com/2/profile/{account}/statuses?count=20"
-        tag = f"[ACCOUNT @{account.upper()}] [TRY {attempt}/{self.max_attempts}]"
+        by_id = attempt == 2 and bool(uuid)
+        target = f"id:{uuid}" if by_id else account
+        url = f"https://api.fxtwitter.com/2/profile/{target}/statuses?count=20"
+        tag = f"[ACCOUNT @{account.upper()}] [TRY {attempt}/{self.max_attempts}] [{'ID' if by_id else 'USER'}]"
         log(f"{tag}: [REQUEST] {url}", "xcom", show=False)
 
         try:
@@ -216,13 +250,13 @@ class KaijuReadXCom:
     # --------------------------------------------------
     # Fetch de una cuenta (con reintentos)
     # --------------------------------------------------
-    def fetch_account(self, account: str) -> bool:
+    def fetch_account(self, account: str, uuid: str = "") -> bool:
         account = account.lower()
         results = None
         reason = "n/a"
 
         for attempt in range(1, self.max_attempts + 1):
-            results, reason = self._request_once(account, attempt)
+            results, reason = self._request_once(account, uuid, attempt)
             if results is not None:
                 break
             if attempt < self.max_attempts:
@@ -255,10 +289,26 @@ class KaijuReadXCom:
                     # un post raro no debe tirar abajo el resto del scan
                     log(f"[ACCOUNT @{account.upper()}]: [POST {post.get('id')}] {e!r}", "xcom", level="WARN", show=False)
 
+        self._learn_uuid(account, results)
         acc["last_ok"] = int(time.time())
         self.results[account] = "OK"
         log(f"[ACCOUNT @{account.upper()}]: [SUCCESS] {len(results)} posts", "xcom", show=False)
         return True
+
+    def _learn_uuid(self, account: str, results: list) -> None:
+        """Si setup_tracker no traia el uuid de esta cuenta, lo toma del autor de sus posts (para el intento 2)."""
+        for t in self.tracker:
+            if t["user"].lower() != account or t["uuid"]:
+                continue
+            for post in results:
+                author = post.get("author") if isinstance(post, dict) else None
+                if isinstance(author, dict) and str(author.get("screen_name") or "").lower() == account and author.get("id"):
+                    t["uuid"] = str(author["id"])
+                    for raw in self.xcom_storage.get("setup_tracker") or []:
+                        if isinstance(raw, dict) and str(raw.get("user") or "").strip().lstrip("@").lower() == account:
+                            raw["uuid"] = t["uuid"]
+                    log(f"[ACCOUNT @{account.upper()}]: uuid aprendido -> {t['uuid']}", "xcom", show=False)
+                    return
 
     def _age_label(self, account: str) -> str:
         acc = self.xcom_storage.get(account)
@@ -274,17 +324,20 @@ class KaijuReadXCom:
     def run(self, progress=None, progress_key: str = "xcom") -> bool:
         log("XCOM: Starting fetch...", "xcom", show=False)
 
-        # Cargar datos existentes para preservar roadmap
-        existing = self.load_existing()
-        self.xcom_storage = existing
+        # Config (setup_*) y datos existentes: se relee cada ciclo, asi editar el json no requiere reiniciar
+        self.reload_setup()
+        self.xcom_storage = self.load_existing()
         self.results = {}
 
-        total = len(self.accounts)
+        total = len(self.tracker)
+        if total == 0:
+            log("XCOM: setup_tracker no tiene ninguna cuenta con 'user'. Nada que escanear.", "xcom", level="CRIT", show=False)
+            return False
         if progress and progress_key:
             progress.update_progress(progress_key, 0, total)
 
-        for i, account in enumerate(self.accounts):
-            key = account.lower()
+        for i, item in enumerate(list(self.tracker)):
+            key = item["user"].lower()
 
             # Preservar roadmap anterior de esta cuenta
             old_roadmap = {}
@@ -292,7 +345,7 @@ class KaijuReadXCom:
             if isinstance(prev, dict) and isinstance(prev.get("roadmap"), dict):
                 old_roadmap = prev["roadmap"]
 
-            self.fetch_account(key)
+            self.fetch_account(key, item["uuid"])
 
             # Restaurar / fusionar roadmap (solo anadir, nunca borrar)
             if not isinstance(self.xcom_storage.get(key), dict):
@@ -307,7 +360,7 @@ class KaijuReadXCom:
             if progress and progress_key:
                 progress.update_progress(progress_key, i + 1, total)
 
-            if i < len(self.accounts) - 1:
+            if i < total - 1:
                 time.sleep(10)
 
         self.storage_data_xcom()
