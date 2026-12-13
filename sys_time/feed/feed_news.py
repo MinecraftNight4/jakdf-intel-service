@@ -197,12 +197,12 @@ def build_gacha_info_text(article: dict) -> Optional[str]:
     if not banner_ts:
         return None
 
-    lines = [f"- <a:newsbanner_release_1:1581764088130707506><a:newsbanner_release_2:1581764085111066807> <t:{release_ts}:f> (<t:{release_ts}:R>)"]
+    lines = [f"- <a:newsbanner_release_1:1581773057662525620><a:newsbanner_release_2:1581773054948933923> <t:{release_ts}:f> (<t:{release_ts}:R>)"]
     if event_ts:
-        lines.append(f"- <a:newsbanner_event_1:1581764081948426260><a:newsbanner_event_2:1581764079041781830> <t:{event_ts}:f> (<t:{event_ts}:R>)")
-    lines.append(f"- <a:newsbanner_banner_1:1581764250416709692><a:newsbanner_banner_2:1581764252744810506> <t:{banner_ts}:f> (<t:{banner_ts}:R>)")
+        lines.append(f"- <a:newsbanner_event_1:1581773053287997571><a:newsbanner_event_2:1581773050792251623> <t:{event_ts}:f> (<t:{event_ts}:R>)")
+    lines.append(f"- <a:newsbanner_banner_1:1581773040352755883><a:newsbanner_banner_2:1581773043129131029> <t:{banner_ts}:f> (<t:{banner_ts}:R>)")
     if store_ts:
-        lines.append(f"- <a:newsbanner_store_1:1581764074864124047><a:newsbanner_store_2:1581764069747195976> <t:{store_ts}:f> (<t:{store_ts}:R>)")
+        lines.append(f"- <a:newsbanner_store_1:1581773048590368898><a:newsbanner_store_2:1581773045540851822> <t:{store_ts}:f> (<t:{store_ts}:R>)")
 
     return "\n".join(lines)
 
