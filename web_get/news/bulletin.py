@@ -28,10 +28,10 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-NEWS_LINK = "https://info.kj8-thegame.com/news/{uuid}?language=en"
+NEWS_LINK = "https://info.kj8-thegame.com/news/{uuid}?language=en&platform=discordbot__JAKDF-INTEL__discord_gg_kaijuno8"
 SITE = "https://info.kj8-thegame.com"
 # Sube el HTML otra vez cuando cambia la plantilla, aunque el texto de las noticias no.
-BULLETIN_TEMPLATE = 2
+BULLETIN_TEMPLATE = 3
 
 _BLOCKS = ("h1", "h2", "h3", "h4", "p", "table", "ul", "ol", "li", "img", "picture")
 _SKIP_UNDER = ("table", "ul", "ol", "picture")
@@ -453,7 +453,7 @@ body {{ margin: 0; background: #101014; color: #eee; font: 16px/1.5 "Segoe UI", 
   box-sizing: border-box;
   max-width: 880px;
   margin: 0 auto;
-  padding: 20px 16px 28vh;
+  padding: 20px 16px 84vh; /* tripled bottom space between articles */
   min-height: 100dvh;
   scroll-snap-align: start;
   scroll-snap-stop: always;
@@ -517,15 +517,31 @@ time {{ color: #ffd27a; white-space: nowrap; }}
     }} catch (e) {{}}
     return "";
   }}
+  function monthName(date) {{
+    return date.toLocaleString("en-US", {{ month: "long" }});
+  }}
+  function relative(date) {{
+    var now = new Date();
+    var diffMs = date.getTime() - now.getTime();
+    var abs = Math.abs(diffMs);
+    var mins = Math.round(abs / 60000);
+    if (mins < 1) return diffMs >= 0 ? "now" : "just now";
+    if (mins < 60) return (diffMs >= 0 ? "in " : "") + mins + "m" + (diffMs >= 0 ? "" : " ago");
+    var hours = Math.round(mins / 60);
+    if (hours < 48) return (diffMs >= 0 ? "in " : "") + hours + "h" + (diffMs >= 0 ? "" : " ago");
+    var days = Math.round(hours / 24);
+    return (diffMs >= 0 ? "in " : "") + days + "d" + (diffMs >= 0 ? "" : " ago");
+  }}
   var nodes = document.querySelectorAll("time[datetime]");
   for (var i = 0; i < nodes.length; i++) {{
     var node = nodes[i];
     var date = new Date(node.getAttribute("datetime"));
     if (isNaN(date.getTime())) continue;
     var zone = zoneName(date);
-    node.textContent = two(date.getDate()) + "/" + two(date.getMonth() + 1) + "/" + date.getFullYear()
-      + " " + two(date.getHours()) + ":" + two(date.getMinutes())
-      + (zone ? " " + zone : "");
+    node.textContent = monthName(date) + " " + date.getDate() + ", " + date.getFullYear()
+      + " - " + two(date.getHours()) + ":" + two(date.getMinutes())
+      + (zone ? " " + zone : "")
+      + " (" + relative(date) + ")";
   }}
 }})();
 </script>

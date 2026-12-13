@@ -19,3 +19,7 @@ auditory/*
 /web_app/user.db*
 /web_app/manifest_*.json
 /sys_save/2git/*
+
+/sys_save/system_data.json
+/sys_save/system_follow.json
+/sys_save/system_setup.json
