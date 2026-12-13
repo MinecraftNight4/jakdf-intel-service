@@ -11,80 +11,57 @@ class KaijuReadXCom:
     def __init__(self, storage_file: str = "sys_save/http/xcom.json"):
         self.storage_file = storage_file
         self.xcom_storage: dict = {}
-        self.setup_data: dict = {}
-        self.setup_tracker: list[dict] = []
+
+        self.accounts: list[str] = [
+            "Kj8_TheGame_en",
+            "kaijuno8_o_en",
+            "Kj8_TheGame",
+            "kaijuno8_o"
+        ]
 
         self.headers = {
-            "User-Agent": "https://github.com/MinecraftNight4/jakdf-intel-service"
+            "User-Agent": "Mozilla/5.0 (JAKDF DISCORD BOT - SCANNING X UPDATES - @mnight4)"
         }
+
+        # FxEmbed /2/profile/<h>/statuses esta intermitente (404/500) desde 2026-12-10.
+        self.max_attempts = 4          # intentos por cuenta
+        self.retry_backoff = 3         # segundos * n de intento
         self.request_timeout = 30
-        self.retry_backoff = 3
-        self.results: dict[str, str] = {}   # usuario -> "OK" | "STALE"
-        self.accounts_ok = 0
-
-        self.load_setup()
+        self.results: dict[str, str] = {}   # cuenta -> "OK" | "STALE" (resumen del scan)
+        self.accounts_ok = 0                # cuantas cuentas respondieron en el ultimo run()
 
     # --------------------------------------------------
-    # Configuracion de cuentas y User-Agent
+    # Cargar datos existentes (para no borrar roadmap)
     # --------------------------------------------------
-    def load_setup(self) -> dict:
-        """Carga xcom.json y crea la configuracion inicial si aun no existe."""
-        default_setup = {
-            "setup_tracker": [{"user": "", "uuid": ""}],
-            "setup_user-agent": "https://github.com/MinecraftNight4/jakdf-intel-service",
-        }
-        os.makedirs(os.path.dirname(self.storage_file) or ".", exist_ok=True)
-
+    def load_existing(self) -> dict:
         if not os.path.exists(self.storage_file):
-            self.setup_data = default_setup
-            with open(self.storage_file, "w", encoding="utf-8") as f:
-                json.dump(default_setup, f, ensure_ascii=False, indent=4)
-            self.setup_tracker = default_setup["setup_tracker"]
-            self.headers["User-Agent"] = default_setup["setup_user-agent"]
-            return self.setup_data
-
+            return {}
         try:
             with open(self.storage_file, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            if not isinstance(data, dict):
-                data = {}
-        except (OSError, json.JSONDecodeError):
-            data = {}
-
-        # Añadir la configuracion faltante sin borrar los datos ya almacenados.
-        if not isinstance(data.get("setup_tracker"), list):
-            data["setup_tracker"] = default_setup["setup_tracker"]
-        if not isinstance(data.get("setup_user-agent"), str) or not data.get("setup_user-agent"):
-            data["setup_user-agent"] = default_setup["setup_user-agent"]
-
-        self.setup_data = {
-            "setup_tracker": data["setup_tracker"],
-            "setup_user-agent": data["setup_user-agent"],
-        }
-        self.setup_tracker = self.setup_data["setup_tracker"]
-        self.headers["User-Agent"] = self.setup_data["setup_user-agent"]
-        # El resto del JSON es la base de datos de publicaciones por usuario.
-        self.xcom_storage = {
-            key: value for key, value in data.items()
-            if key not in ("setup_tracker", "setup_user-agent") and isinstance(value, dict)
-        }
-        return data
+        except Exception:
+            return {}
+        return data if isinstance(data, dict) else {}
 
     # --------------------------------------------------
     # Guardar
     # --------------------------------------------------
     def storage_data_xcom(self) -> None:
         try:
-            os.makedirs(os.path.dirname(self.storage_file) or ".", exist_ok=True)
-            data = {
-                "setup_tracker": self.setup_tracker,
-                "setup_user-agent": self.headers.get("User-Agent", ""),
-                **self.xcom_storage,
-            }
+            os.makedirs(os.path.dirname(self.storage_file), exist_ok=True)
             with open(self.storage_file, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=4)
+                json.dump(self.xcom_storage, f, ensure_ascii=False, indent=4)
 
-            total = sum(len(acc.get("status", {})) for acc in self.xcom_storage.values())
+            # Solo cuentan las entradas con forma de cuenta (dict). Una clave rara (lista, etc.)
+            # ya no rompe el conteo: antes lanzaba "'list' object has no attribute 'get'".
+            total = 0
+            for key, acc in self.xcom_storage.items():
+                if not isinstance(acc, dict):
+                    log(f"DATABASE: la clave {key!r} no es una cuenta ({type(acc).__name__}); se ignora en el conteo",
+                        "xcom", level="WARN", show=False)
+                    continue
+                status = acc.get("status")
+                total += len(status) if isinstance(status, (dict, list)) else 0
             log(f"DATABASE: [x{total} status] SUCCESS!", "xcom", show=False)
         except Exception as e:
             log(f"DATABASE: FAILURE! | {e}", "xcom", level="CRIT", show=False)
@@ -172,7 +149,6 @@ class KaijuReadXCom:
         if first_media:
             entry["media"] = {"all": first_media}
         self.xcom_storage[account]["status"][uuid] = entry
-        
 
         # ---- roadmap (solo si menciona "content schedule") ----
         if "content schedule" in text.lower():
@@ -191,22 +167,15 @@ class KaijuReadXCom:
                     log(f"[roadmap] Nuevo item: {uuid}", "xcom", show=False)
 
     # --------------------------------------------------
-    # Helpers de fetch
+    # Una peticion (siempre el link limpio, sin with_replies)
     # --------------------------------------------------
-    @staticmethod
-    def _is_foreign_reply(post: dict, account: str) -> bool:
-        """True si el post responde a OTRA cuenta (las self-replies/hilos se conservan)."""
-        rt = post.get("replying_to")
-        if not isinstance(rt, dict) or not rt.get("status"):
-            return False
-        return (rt.get("screen_name") or "").lower() != account.lower()
-
-    def _request_once(self, identifier: str, by_uuid: bool = False):
-        """Consulta una timeline por nombre o por UUID. None indica error."""
-        target = f"id:{identifier}" if by_uuid else identifier
-        url = f"https://api.fxtwitter.com/2/profile/{target}/statuses?count=20"
-        mode = "UUID" if by_uuid else "USER"
-        tag = f"[ACCOUNT @{identifier.upper()}] [{mode}]"
+    def _request_once(self, account: str, attempt: int):
+        """
+        Devuelve (results | None, motivo).
+        results=None => fallo (el motivo queda auditado con el body de la API).
+        """
+        url = f"https://api.fxtwitter.com/2/profile/{account}/statuses?count=20"
+        tag = f"[ACCOUNT @{account.upper()}] [TRY {attempt}/{self.max_attempts}]"
         log(f"{tag}: [REQUEST] {url}", "xcom", show=False)
 
         try:
@@ -216,9 +185,11 @@ class KaijuReadXCom:
             return None, f"network:{type(e).__name__}"
 
         log(f"{tag}: [STATUS {response.status_code}] [TIME {response.elapsed}]", "xcom", show=False)
+
         if response.status_code == 204:
             return [], "empty"
 
+        # Body de la API (FxEmbed responde JSON incluso en 404/500) -> clave para auditar
         try:
             data = response.json()
         except ValueError:
@@ -236,65 +207,44 @@ class KaijuReadXCom:
             return None, f"http:{response.status_code}"
 
         if not isinstance(data, dict) or data.get("code") != 200:
-            log(f"{tag}: API code != 200", "xcom", level="WARN", show=False)
+            log(f"{tag}: API code != 200 ({data.get('code') if isinstance(data, dict) else 'n/a'})",
+                "xcom", level="WARN", show=False)
             return None, "api_code"
 
         return data.get("results") or [], "ok"
 
     # --------------------------------------------------
-    # Fetch de usuario: primero @user y luego id:uuid como respaldo
+    # Fetch de una cuenta (con reintentos)
     # --------------------------------------------------
-    def fetch_account(self, tracker: dict) -> bool:
-        user = str(tracker.get("user") or "").strip().lstrip("@")
-        uuid = str(tracker.get("uuid") or "").strip()
+    def fetch_account(self, account: str) -> bool:
+        account = account.lower()
+        results = None
+        reason = "n/a"
 
-        if not user and not uuid:
-            log("[XCOM]: Entrada ignorada: user y uuid estan vacios.", "xcom", level="WARN", show=False)
-            return False
-
-        # La clave de almacenamiento siempre es el nombre de usuario.
-        account = user.lower()
-        scans = []
-        if user:
-            scans.append((user, False))
-        if uuid:
-            scans.append((uuid, True))
-
-        # Ejecutar ambos escaneos en orden (USER y despues UUID) y combinar
-        # resultados; los IDs repetidos quedan deduplicados al procesar el post.
-        collected = []
-        successful_scans = 0
-        last_reason = "n/a"
-        used_modes = []
-        for index, (identifier, by_uuid) in enumerate(scans):
-            mode = "UUID" if by_uuid else "USER"
-            results, last_reason = self._request_once(identifier, by_uuid=by_uuid)
+        for attempt in range(1, self.max_attempts + 1):
+            results, reason = self._request_once(account, attempt)
             if results is not None:
-                successful_scans += 1
-                used_modes.append(mode)
-                collected.extend(results)
-            if index < len(scans) - 1:
-                time.sleep(self.retry_backoff)
+                break
+            if attempt < self.max_attempts:
+                time.sleep(self.retry_backoff * attempt)
 
-        if successful_scans == 0:
+        if results is None:
+            # CRIT solo cuando se agotan todos los intentos; se conservan los datos viejos.
             age = self._age_label(account)
-            log(f"[ACCOUNT @{account.upper()}]: [FAILURE] USER/UUID agotados "
-                f"(ultimo motivo: {last_reason}). Se conservan datos previos. Ultimo OK: {age}",
+            log(f"[ACCOUNT @{account.upper()}]: [FAILURE] {self.max_attempts} intentos agotados "
+                f"(ultimo motivo: {reason}). Se conservan datos previos. Ultimo OK: {age}",
                 "xcom", level="CRIT", show=False)
             self.results[account] = "STALE"
             return False
 
-        if not user:
-            log(f"[XCOM]: Se completó el escaneo UUID {uuid}, pero no se almacenó: falta user.",
-                "xcom", level="WARN", show=False)
-            return False
+        # Asegurar estructura de la cuenta (si la clave existia con otra forma, se rehace)
+        if not isinstance(self.xcom_storage.get(account), dict):
+            self.xcom_storage[account] = {"status": {}, "roadmap": {}}
+        acc = self.xcom_storage[account]
+        if not isinstance(acc.get("roadmap"), dict):
+            acc["roadmap"] = {}
 
-        # Si una fuente respondió correctamente pero vacía y la otra falló,
-        # la respuesta válida vacía también representa un scan correcto.
-        results = collected
-        acc = self.xcom_storage.setdefault(account, {"status": {}, "roadmap": {}})
-        acc.setdefault("status", {})
-        acc.setdefault("roadmap", {})
+        # STATUS se reemplaza cada scan (solo los posts actuales)
         acc["status"] = {}
 
         for post in results:
@@ -302,17 +252,17 @@ class KaijuReadXCom:
                 try:
                     self.process_post(account, post)
                 except Exception as e:
-                    log(f"[ACCOUNT @{account.upper()}]: [POST {post.get('id')}] {e!r}",
-                        "xcom", level="WARN", show=False)
+                    # un post raro no debe tirar abajo el resto del scan
+                    log(f"[ACCOUNT @{account.upper()}]: [POST {post.get('id')}] {e!r}", "xcom", level="WARN", show=False)
 
         acc["last_ok"] = int(time.time())
         self.results[account] = "OK"
-        log(f"[ACCOUNT @{account.upper()}]: [SUCCESS] {len(results)} posts [SOURCES {','.join(used_modes)}]",
-            "xcom", show=False)
+        log(f"[ACCOUNT @{account.upper()}]: [SUCCESS] {len(results)} posts", "xcom", show=False)
         return True
 
     def _age_label(self, account: str) -> str:
-        ts = (self.xcom_storage.get(account) or {}).get("last_ok")
+        acc = self.xcom_storage.get(account)
+        ts = acc.get("last_ok") if isinstance(acc, dict) else None
         if not ts:
             return "desconocido"
         mins = int((time.time() - ts) / 60)
@@ -324,36 +274,48 @@ class KaijuReadXCom:
     def run(self, progress=None, progress_key: str = "xcom") -> bool:
         log("XCOM: Starting fetch...", "xcom", show=False)
 
-        # Recargar config y publicaciones desde el mismo JSON.
-        self.load_setup()
+        # Cargar datos existentes para preservar roadmap
+        existing = self.load_existing()
+        self.xcom_storage = existing
         self.results = {}
-        trackers = [item for item in self.setup_tracker if isinstance(item, dict)]
-        total = len(trackers)
+
+        total = len(self.accounts)
         if progress and progress_key:
             progress.update_progress(progress_key, 0, total)
 
-        for i, tracker in enumerate(trackers):
-            user = str(tracker.get("user") or "").strip().lstrip("@")
-            account = user.lower()
-            old_roadmap = (self.xcom_storage.get(account) or {}).get("roadmap") or {} if account else {}
+        for i, account in enumerate(self.accounts):
+            key = account.lower()
 
-            self.fetch_account(tracker)
+            # Preservar roadmap anterior de esta cuenta
+            old_roadmap = {}
+            prev = self.xcom_storage.get(key)
+            if isinstance(prev, dict) and isinstance(prev.get("roadmap"), dict):
+                old_roadmap = prev["roadmap"]
 
-            if account:
-                if account not in self.xcom_storage:
-                    self.xcom_storage[account] = {"status": {}, "roadmap": {}}
-                current_roadmap = self.xcom_storage[account].get("roadmap") or {}
-                self.xcom_storage[account]["roadmap"] = {**old_roadmap, **current_roadmap}
+            self.fetch_account(key)
+
+            # Restaurar / fusionar roadmap (solo anadir, nunca borrar)
+            if not isinstance(self.xcom_storage.get(key), dict):
+                self.xcom_storage[key] = {"status": {}, "roadmap": {}}
+
+            current_roadmap = self.xcom_storage[key].get("roadmap")
+            if not isinstance(current_roadmap, dict):
+                current_roadmap = {}
+            # old + new (new tiene prioridad si mismo uuid)
+            self.xcom_storage[key]["roadmap"] = {**old_roadmap, **current_roadmap}
 
             if progress and progress_key:
                 progress.update_progress(progress_key, i + 1, total)
-            if i < total - 1:
+
+            if i < len(self.accounts) - 1:
                 time.sleep(10)
 
         self.storage_data_xcom()
-        ok = sum(1 for value in self.results.values() if value == "OK")
+
+        ok = sum(1 for v in self.results.values() if v == "OK")
         self.accounts_ok = ok
-        summary = ", ".join(f"@{account}={value}" for account, value in self.results.items())
-        level = "INFO" if ok == total and total else ("WARN" if ok else "CRIT")
-        log(f"XCOM: Finished. [{ok}/{total} usuarios OK] {summary}", "xcom", level=level, show=False)
+        summary = ", ".join(f"@{a}={v}" for a, v in self.results.items())
+        level = "INFO" if ok == total else ("WARN" if ok else "CRIT")
+        log(f"XCOM: Finished. [{ok}/{total} cuentas OK] {summary}", "xcom", level=level, show=False)
+        # False => el scheduler lo ve como fallo
         return ok > 0
