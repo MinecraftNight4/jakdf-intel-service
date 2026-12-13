@@ -121,6 +121,8 @@ def current_roadmap() -> Optional[dict]:
 
     posts: Dict[str, dict] = {}
     for account in xcom.values():
+        if not isinstance(account, dict):      # claves setup_* (setup_tracker es una lista)
+            continue
         for rid, entry in (account.get("roadmap") or {}).items():
             posts[str(rid)] = entry
     for rid in rmap:

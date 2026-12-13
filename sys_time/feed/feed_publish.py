@@ -313,6 +313,8 @@ def build_future(xcom: dict, rmap: dict, now: int) -> List[dict]:
     """
     posts: Dict[str, dict] = {}
     for account in (xcom or {}).values():
+        if not isinstance(account, dict):      # claves setup_*
+            continue
         for rid, entry in ((account or {}).get("roadmap") or {}).items():
             posts[str(rid)] = entry
     out: List[tuple] = []

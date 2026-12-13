@@ -119,6 +119,8 @@ def sync_roadmap_ends(xcom: dict, rmap: dict) -> int:
             rmap_entry["ends_at"] = end
             fixed += 1
     for account_data in xcom.values():
+        if not isinstance(account_data, dict):  # claves setup_*
+            continue
         for post_id, entry in (account_data.get("roadmap") or {}).items():
             end = (rmap.get(str(post_id)) or {}).get("ends_at")
             if end and entry.get("ends_at") != end:
@@ -137,6 +139,8 @@ def cleanup_expired_roadmaps(xcom: dict, rmap: dict) -> tuple[dict, dict]:
     log(f"ROADMAP CLEANER:", "rmap", level="WARN", show=False)
 
     for account, account_data in list(xcom.items()):
+        if not isinstance(account_data, dict):  # claves setup_*
+            continue
         log(f"[@{account.upper()}]", "rmap", show=False)
         roadmap = account_data.get("roadmap", {})
         status = account_data.get("status", {})   # ← los posts actuales
@@ -254,6 +258,8 @@ def process_roadmaps():
     failed = 0
 
     for account, account_data in xcom.items():
+        if not isinstance(account_data, dict):  # claves setup_*
+            continue
         log(f"- ACCOUNT: @{account.upper()}:", "rmap", show=False)
         roadmap = account_data.get("roadmap", {})
         for post_id, entry in list(roadmap.items()):

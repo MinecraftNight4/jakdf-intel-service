@@ -203,6 +203,8 @@ def section_data(now, out):
                 with open(path, encoding="utf-8") as fh:
                     data = json.load(fh)
                 for account, body in data.items():
+                    if not isinstance(body, dict):      # claves setup_*
+                        continue
                     last_ok = body.get("last_ok")
                     n = len(body.get("status") or {})
                     when = ago(now - datetime.fromtimestamp(last_ok)) if last_ok else "sin dato"
