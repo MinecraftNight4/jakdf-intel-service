@@ -34,8 +34,17 @@ class KaijuReadXCom:
         self.reload_setup()
 
         # FxEmbed /2/profile/<h>/statuses esta intermitente (404/500) desde 2026-12-10.
-        # 2 intentos por cuenta: 1) por @usuario  2) por id:<uuid> (otro camino upstream)
-        self.max_attempts = 2
+        # Intentos por cuenta, en orden: (por_id, con_respuestas)
+        #   por_id=False -> /profile/<@usuario>/...      por_id=True -> /profile/id:<uuid>/...
+        #   con_respuestas=True agrega &with_replies=1 (otro camino upstream; las respuestas a OTRAS cuentas se descartan)
+        # Para volver a 2 intentos basta con borrar las dos ultimas tuplas.
+        self.attempt_plan: list[tuple[bool, bool]] = [
+            (False, False),   # 1) @usuario
+            (True, False),    # 2) id:<uuid>
+            (False, True),    # 3) @usuario + with_replies=1
+            (True, True),     # 4) id:<uuid> + with_replies=1
+        ]
+        self.max_attempts = len(self.attempt_plan)
         self.retry_backoff = 3         # segundos * n de intento
         self.request_timeout = 30
         self.results: dict[str, str] = {}   # cuenta -> "OK" | "STALE" (resumen del scan)
@@ -111,7 +120,7 @@ class KaijuReadXCom:
         return (raw.get("text") or "").strip()
 
     # --------------------------------------------------
-    # Primer recurso estático (video -> thumbnail_url, photo -> url)
+    # Primer recurso estático (video -> thumbnail_url + url del mp4, photo -> url)
     # --------------------------------------------------
     def get_first_static_media(self, post: dict) -> dict | None:
         media = (post.get("media") or {}).get("all") or []
@@ -122,7 +131,13 @@ class KaijuReadXCom:
             if mtype == "video":
                 thumb = item.get("thumbnail_url")
                 if thumb:
-                    return {"type": "video", "thumbnail_url": thumb}
+                    media = {"type": "video", "thumbnail_url": thumb}
+                    # El video en si (el "url" de la API es el mp4 de mayor calidad) + datos utiles.
+                    # No se guarda "formats": son 5 variantes y solo inflan el json.
+                    for key in ("url", "duration", "width", "height", "format"):
+                        if item.get(key):
+                            media[key] = item[key]
+                    return media
             elif mtype in ("photo", "image"):
                 url = item.get("url")
                 if url:
@@ -199,17 +214,29 @@ class KaijuReadXCom:
                     log(f"[roadmap] Nuevo item: {uuid}", "xcom", show=False)
 
     # --------------------------------------------------
-    # Una peticion: intento 1 por @usuario, intento 2 por id:<uuid>
+    # Una peticion segun attempt_plan
     # --------------------------------------------------
+    @staticmethod
+    def _is_foreign_reply(post: dict, account: str) -> bool:
+        """True si el post responde a OTRA cuenta (las self-replies/hilos se conservan)."""
+        rt = post.get("replying_to")
+        if not isinstance(rt, dict) or not rt.get("status"):
+            return False
+        return (rt.get("screen_name") or "").lower() != account.lower()
+
     def _request_once(self, account: str, uuid: str, attempt: int):
         """
         Devuelve (results | None, motivo).
         results=None => fallo (el motivo queda auditado con el body de la API).
         """
-        by_id = attempt == 2 and bool(uuid)
+        want_id, with_replies = self.attempt_plan[attempt - 1]
+        by_id = want_id and bool(uuid)               # sin uuid el intento por id cae a @usuario
         target = f"id:{uuid}" if by_id else account
         url = f"https://api.fxtwitter.com/2/profile/{target}/statuses?count=20"
-        tag = f"[ACCOUNT @{account.upper()}] [TRY {attempt}/{self.max_attempts}] [{'ID' if by_id else 'USER'}]"
+        if with_replies:
+            url += "&with_replies=1"
+        mode = f"{'ID' if by_id else 'USER'}{'+REPLIES' if with_replies else ''}"
+        tag = f"[ACCOUNT @{account.upper()}] [TRY {attempt}/{self.max_attempts}] [{mode}]"
         log(f"{tag}: [REQUEST] {url}", "xcom", show=False)
 
         try:
@@ -245,7 +272,13 @@ class KaijuReadXCom:
                 "xcom", level="WARN", show=False)
             return None, "api_code"
 
-        return data.get("results") or [], "ok"
+        results = data.get("results") or []
+        if with_replies:
+            before = len(results)
+            results = [p for p in results if not self._is_foreign_reply(p, account)]
+            log(f"{tag}: [FILTER] {before} -> {len(results)} (replies a otras cuentas descartadas)",
+                "xcom", show=False)
+        return results, "ok"
 
     # --------------------------------------------------
     # Fetch de una cuenta (con reintentos)

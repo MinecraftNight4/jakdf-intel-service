@@ -185,7 +185,7 @@ def _tweet_image(post: dict) -> Optional[str]:
     best, best_area = None, -1
     for item in items:
         kind = str(item.get("type") or "").lower()
-        url = item.get("url") if kind in ("photo", "image") else (item.get("thumbnail_url") or None)
+        url = item.get("url") if kind in ("photo", "image", "video") else (item.get("thumbnail_url") or None)
         if not url:
             continue
         area = (item.get("width") or 0) * (item.get("height") or 0)
