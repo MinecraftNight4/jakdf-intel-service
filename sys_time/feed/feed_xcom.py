@@ -1,6 +1,7 @@
 from typing import Any, Dict, List
 from discord.ext import commands
 from logger import log
+from web_get.xcom import only_accounts
 
 from . import __setup as feed_setup
 from .__feed import (
@@ -33,7 +34,8 @@ async def process_feed_xcom(bot: commands.Bot, progress=None) -> int:
     storage_news: Dict[str, Any] = load_json(XCOM_FILE, {})
     total_sent = 0
 
-    accounts = list(storage_news.keys())
+    # Solo cuentas reales: xcom.json tambien guarda claves setup_* (setup_tracker es una lista).
+    accounts = list(only_accounts(storage_news))
     log(f"[FEED - XCOM]: Creating {len(accounts)} instances...", "feed", show=False)
 
     for account in accounts:
