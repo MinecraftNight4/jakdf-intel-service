@@ -28,6 +28,7 @@ EXTENSIONS = [
     "cmd_app.follow",
     "web_app.service",       # servicio de datos de perfiles (sin comandos); lo usa /squad
     "cmd_app.calendar",
+    "web_app.telemetry_service",   # telemetria anonima (contadores de uso; ver web_app/telemetry.py)
 ]
 
 
@@ -244,6 +245,12 @@ async def redeploy(ctx: commands.Context):
     log("BOT: Redeploy solicitado por el owner", "main")
 
     await bot.close()
+
+    try:    # los contadores de telemetria en RAM se guardan antes de reemplazar el proceso
+        from web_app.telemetry import get_telemetry
+        get_telemetry().save(force=True)
+    except Exception as e:
+        log(f"BOT: telemetry flush failed: {e}", "main", level="WARN")
 
     # Reinicia el proceso actual
     os.execv(sys.executable, [sys.executable] + sys.argv)

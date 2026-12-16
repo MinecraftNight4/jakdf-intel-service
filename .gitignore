@@ -23,3 +23,6 @@ auditory/*
 /sys_save/system_data.json
 /sys_save/system_follow.json
 /sys_save/system_setup.json
+
+# Telemetria: contiene tokens HMAC de guilds y la clave
+/sys_save/telemetry/*
