@@ -60,6 +60,7 @@ from web_get.news.bulletin import (
 from web_get.news.calendar import clean_gacha_name
 
 from .__feed import as_int, load_json, save_json
+from .feed_outage import read_game_offline
 
 # -------------------------------------------------
 # CONFIGURACIÓN
@@ -341,12 +342,14 @@ def build_future(xcom: dict, rmap: dict, now: int) -> List[dict]:
 # cambia en cada lectura y, si entrara, se subiría el archivo cada 30 minutos.
 # __date (dd/mm/yyyy UTC) es la puerta: con el mismo texto solo se sube al cambiar el día.
 # -------------------------------------------------
-def checksum(news_list: Dict[str, Optional[dict]], calendar: Optional[dict], stamp: str) -> str:
+def checksum(news_list: Dict[str, Optional[dict]], calendar: Optional[dict], stamp: str, game_offline: int = 0) -> str:
     stable = {
         "__date": stamp,
         "news_list": strip_images(news_list),
         "calendar": strip_images(calendar or {}),
     }
+    if game_offline:                        # solo si existe: sin caida el checksum es el de siempre
+        stable["game_offline"] = int(game_offline)
     raw = json.dumps(stable, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
@@ -425,17 +428,22 @@ def publish_sync(now: Optional[int] = None) -> str:
     assign_entry_urls(entries)
     calendar = {"future": build_future(xcom, load_json(RMAP_FILE, {}), now)}
     stamp = day_stamp(now)
-    new_sum = checksum(entries, calendar, stamp)
+    # game_offline: unix de cuando se detecto la caida (system_data.json, se escribe una sola vez y se borra al
+    # restaurarse). Aqui solo se copia; entra en el checksum, asi que aparecer/desaparecer fuerza la subida.
+    offline = read_game_offline()
+    new_sum = checksum(entries, calendar, stamp, offline)
     sent_sum = previous.get("last_checksum_sent")
     if new_sum == sent_sum:
         return "unchanged"
 
     payload = {"last_checksum_sent": new_sum, "__date": stamp, "news_list": entries, "calendar": calendar}
+    if offline:
+        payload["game_offline"] = offline
     ok = upload(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
 
     # Si la subida falla (o no hay token) se guarda lo nuevo pero con el checksum
     # anterior: en el próximo ciclo se vuelve a intentar.
-    local = {"last_checksum_sent": new_sum if ok else sent_sum, "__date": stamp, "news_list": entries, "calendar": calendar}
+    local = {**payload, "last_checksum_sent": new_sum if ok else sent_sum}
     if local != previous:
         save_json(LAST_FILE, local)
     return "uploaded" if ok else ("saved" if _target() is None else "failed")

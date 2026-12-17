@@ -7,6 +7,7 @@ import re
 
 from datetime import datetime, timedelta, timezone
 from logger import log
+from web_get import outage
 from typing import Any
 
 import requests
@@ -119,6 +120,12 @@ def tool_checkstatus(soup: BeautifulSoup) -> str:
     if any(hint in blob for hint in MAINTENANCE_HINTS):
         return found[0] if found else "Store is under maintenance."
     return found[0] if found else "ERROR: CATEGORY IS MISSING"
+
+
+def tool_ismaintenance(soup: BeautifulSoup) -> bool:
+    """La pagina (sin catalogo) dice que esta en mantenimiento. Se mira todo el texto, no solo los titulos."""
+    blob = soup.get_text(" ", strip=True).lower()
+    return any(hint in blob for hint in MAINTENANCE_HINTS)
 
 
 def tool_pairitems(area: Tag | None) -> list[tuple[Tag, Tag | None]]:
@@ -246,7 +253,8 @@ class SaleScanner:
                 message = tool_checkstatus(soup)
                 log("ERROR: CATEGORY IS MISSING", "sale", level="WARN", show=False)
                 log(f"ERROR: ATTACHED DATA: {message}", "sale", level="WARN", show=False)
-                return {"ok": False, "status": "maintenance", "message": message, "http_code": 200}
+                return {"ok": False, "status": "maintenance", "message": message, "http_code": 200,
+                    "is_maintenance": tool_ismaintenance(soup)}
 
             section_id = f"section_{idx}"
             area = label.find_next_sibling()
@@ -331,7 +339,8 @@ class SaleScanner:
             message = tool_checkstatus(soup)
             log("ERROR: CATEGORY IS MISSING", "sale", level="WARN", show=False)
             log(f"ERROR: ATTACHED DATA: {message}", "sale", level="WARN", show=False)
-            return {"ok": False, "status": "maintenance", "message": message, "http_code": 200}
+            return {"ok": False, "status": "maintenance", "message": message, "http_code": 200,
+                    "is_maintenance": tool_ismaintenance(soup)}
 
         return {
             "ok": True,
@@ -377,12 +386,14 @@ class SaleScanner:
             except Exception as e:
                 log(f"CODE: NETWORK | {e}", "sale", level="CRIT", show=False)
                 self.hold("error", None, str(e))
+                outage.report("store", outage.UNKNOWN)
                 log("[!] END", "sale", show=True)
                 return False
 
         if code != 200 or body is None:
             log(f"CODE: {code}", "sale", level="WARN", show=False)
             self.hold("error", code, f"CODE: {code}")
+            outage.report("store", outage.UNKNOWN)
             log("[!] END", "sale", show=True)
             return False
 
@@ -391,11 +402,16 @@ class SaleScanner:
 
         if not parsed.get("ok"):
             self.hold(parsed.get("status") or "maintenance", code, parsed.get("message") or "")
+            if parsed.get("is_maintenance"):
+                outage.report("store", outage.OFFLINE, "maintenance")
+            else:
+                outage.report("store", outage.UNKNOWN)
             log("[!] END", "sale", show=True)
             return False
 
         log(f"SECTIONS: {len(parsed['pack_data'])}", "sale", show=False)
         self.apply_success(parsed, http_code=code)
+        outage.report("store", outage.OK)
         total = len(parsed["item_data"])
         log(f"[!] END items={total}", "sale", show=True)
         return True

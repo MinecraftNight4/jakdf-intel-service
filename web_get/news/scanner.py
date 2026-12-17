@@ -9,6 +9,7 @@ import re
 import requests
 
 from logger import log
+from web_get import outage
 from .bulletin import render_article_body
 from .calendar import write_calendar
 from .gacha import build_gacha_metadata
@@ -285,8 +286,14 @@ class KaijuReadNews:
                 timeout=60,
                 headers={"User-Agent": "Mozilla/5.0 (JAKDF DISCORD BOT - SCANNING UPDATES - @mnight4)"},
             )
+            if response.status_code == 503:
+                # 503 = el servicio del juego esta caido: se avisa (ver web_get/outage.py), no es un fallo cualquiera.
+                outage.report("news", outage.OFFLINE, "HTTP 503")
+                log("NEWS UUID INDEX: [Failure] HTTP 503 (game offline)", "news", level="CRIT", show=False)
+                return False
             response.raise_for_status()
         except Exception as e:
+            outage.report("news", outage.UNKNOWN)
             log(f"NEWS UUID INDEX: [Failure] {e}", "news", level="CRIT", show=False)
             return False
 
@@ -331,4 +338,5 @@ class KaijuReadNews:
                 for future in as_completed(future_to_id):
                     future.result()
 
+        outage.report("news", outage.OK if self.news_storage else outage.UNKNOWN)
         log(f"NEWS UUID READ: [CLOSED] [x{len(self.news_storage)} ITEMS]", "news", show=False)

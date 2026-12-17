@@ -12,6 +12,7 @@ from typing import List, Tuple
 from logger import log
 from web_get.xcom import KaijuReadXCom
 
+from .feed_outage import process_outage
 from .feed_news import NEWS_FEEDS, process_news_feed
 from .feed_publish import publish_latest
 from .feed_store import process_feed_game_store
@@ -37,6 +38,12 @@ def progress_tasks() -> List[Tuple[str, str, int]]:
 
 
 async def run_all_feeds(bot, progress) -> None:
+    # Caida / recuperacion del juego: va ANTES que todo (escribe o borra game_offline, que luego sube last.json)
+    try:
+        await process_outage(bot)
+    except Exception as e:
+        log(f"Feed outage error: {type(e).__name__}: {e}", "feed", level="CRIT", show=False)
+
     # Noticias del juego + tienda, con progreso dinámico
     jobs = list(NEWS_FEEDS.items()) + [(STORE_KEY, None)]
 

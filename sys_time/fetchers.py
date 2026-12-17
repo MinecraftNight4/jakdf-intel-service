@@ -11,6 +11,7 @@ llame igual.
 from typing import Callable, Dict, Optional, Tuple
 
 from logger import log
+from web_get import outage
 from web_get.news import KaijuReadNews
 from web_get.rmap import run_rmap_scan as _rmap_job
 from web_get.sale import run_sale_scan as _sale_job
@@ -19,6 +20,7 @@ from web_get.xcom import KaijuReadXCom
 
 # Los scrapers dejan aquí una nota para el resumen del ciclo: {clave: (estado, texto)}.
 # Estados: "OK" | "DEGRADED" | "FAIL". El scheduler la lee (y borra) al terminar cada fetch.
+_OUTAGE_SOURCE = {"news": "news", "sale": "store"}   # tag del scraper -> fuente de web_get/outage.py
 DETAIL: Dict[str, Tuple[str, str]] = {}
 
 
@@ -32,6 +34,8 @@ def _scan(tag: str, name: str, job: Callable[[], Optional[bool]]) -> bool:
         return True if result is None else bool(result)
     except Exception as e:
         log(f"OUTSIDE PROTOCOL: FAILURE | {e}", tag, level="CRIT", show=False)
+        if tag in _OUTAGE_SOURCE:       # un fallo inesperado ni confirma ni descarta una caida
+            outage.report(_OUTAGE_SOURCE[tag], outage.UNKNOWN)
         return False
 
 
