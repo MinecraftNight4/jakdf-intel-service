@@ -116,30 +116,36 @@ def duration_text(seconds: int) -> str:
 
 def offline_embed(ts: int, sources: List[str]) -> discord.Embed:
     embed = discord.Embed(
-        title="⚠️ GAME SERVICE OFFLINE",
+        title="# 🖥️ __A KAIJU ATE THE SERVER AGAIN!?__ 🚫",
         description=(
-            "The game's services stopped responding. News and store updates are paused until they come back.\n\n"
+            "We have detected a disconnection from the “Kaiju No. 8 The Game” services on our end, which may be due to maintenance...\n"
+            "\n"
+            "## SERVICE REPORT\n"
             f"**Detected:** <t:{ts}:f> (<t:{ts}:R>)\n"
-            f"**Source:** {', '.join(SOURCE_LABEL.get(s, s) for s in sources)}\n\n"
-            "I'll post here again as soon as the service is restored."
+            f"**Source:** {', '.join(SOURCE_LABEL.get(s, s) for s in sources)}\n"
+            "\n"
+            "## OFFICAL LINKS\n"
+            "> 🔴 [`YouTube - Feed`](https://www.youtube.com/@kj8-thegame-en/posts)\n"
+            "> ⚫ [`Twitter/X - Posts`](https://x.com/kj8_thegame_en)\n"
+            "> 🔵 [`Facebook - Articles`](https://www.facebook.com/kaijuno8.thegame.en)"
         ),
         colour=COLOUR_OFFLINE,
     )
-    embed.set_footer(text="OFFLINE MESSAGE")
+    embed.set_footer(text="#jakdf_intel-service_offline")
     return embed
 
 
 def restored_embed(ts: int, now: int) -> discord.Embed:
     embed = discord.Embed(
-        title="✅ GAME SERVICE RESTORED",
+        title="# 🖥️ __SOMEONE HAVE THE NUMBER OF MONSTER SWEEPER?__ ✅",
         description=(
-            "The game's services are responding again.\n\n"
-            f"**Went offline:** <t:{ts}:f> (<t:{ts}:R>)\n"
-            f"**Downtime:** about {duration_text(now - ts)}"
+            "Check your platform's store for updates or to see if you have any pending data updates in-game.\n\n"
+            f"**Downtime:** <t:{ts}:f> (<t:{ts}:R>)\n"
+            f"**Restoration:** <t:{now}:f> (<t:{now}:R>)"
         ),
         colour=COLOUR_RESTORED,
     )
-    embed.set_footer(text="SERVICE RESTORED")
+    embed.set_footer(text="#jakdf_intel-service_online")
     return embed
 
 
